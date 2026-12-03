@@ -1,0 +1,120 @@
+/* Lucian UX/UI Prompt #032 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#032 */
+
+.u032-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: color-mix(in srgb, var(--bg-canvas) 78%, transparent);
+  backdrop-filter: blur(4px);
+  pointer-events: none;
+}
+
+.u032 {
+  position: relative;
+  width: min(380px, 100%);
+}
+
+.u032-zone {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 196px;
+  border: 0;
+  padding: 24px 20px;
+  border-radius: 22px;
+  background: var(--ux-surface);
+  color: var(--ux-ink);
+  box-shadow: var(--shadow-lg);
+  transition: transform 0.45s var(--ux-spring), background-color 0.25s var(--ux-ease);
+}
+
+.u032-zone svg.u032-dash {
+  position: absolute;
+  left: 1px;
+  top: 1px;
+  width: calc(100% - 2px);
+  height: calc(100% - 2px);
+  overflow: visible;
+  pointer-events: none;
+}
+
+.u032-dash rect {
+  fill: none;
+  stroke: var(--ux-accent);
+  stroke-width: 2;
+  stroke-dasharray: 8 7;
+  animation: u032-march 0.9s linear infinite;
+}
+
+@keyframes u032-march {
+  to {
+    stroke-dashoffset: -30;
+  }
+}
+
+.u032.is-over .u032-zone {
+  transform: scale(1.02);
+  background: color-mix(in srgb, var(--ux-accent) 7%, var(--ux-surface));
+}
+
+.u032-orb {
+  width: 58px;
+  height: 58px;
+  border-radius: 18px;
+  display: grid;
+  place-items: center;
+  color: var(--ux-accent-ink);
+  background: linear-gradient(140deg, var(--accent), var(--accent-hover));
+  box-shadow: 0 14px 26px -14px color-mix(in srgb, var(--accent) 80%, transparent);
+  transition: transform 0.45s var(--ux-spring);
+}
+
+.u032-orb svg {
+  width: 28px;
+  height: 28px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.u032.is-over .u032-orb {
+  transform: translateY(-6px) scale(1.08) rotate(-5deg);
+}
+
+.u032-zone b {
+  margin-top: 14px;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--ux-ink);
+}
+
+.u032-zone b em {
+  font-style: normal;
+  color: var(--ux-accent);
+}
+
+.u032-zone small {
+  margin-top: 5px;
+  font-size: 12.5px;
+  color: var(--ux-ink-3);
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .u032-dash rect {
+    animation: none;
+  }
+  .u032.is-over .u032-zone,
+  .u032.is-over .u032-orb {
+    transform: none;
+  }
+}

@@ -1,0 +1,248 @@
+/* Lucian UX/UI Prompt #077 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#077 */
+/* Ported for CHATZUN message reactions with quick bar + expandable full #477 emoji picker. */
+
+.u077-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 4px;
+}
+
+.u077-wrap.is-mine {
+  justify-content: flex-end;
+}
+
+.u077-wrap.is-empty {
+  position: absolute;
+  bottom: 5px;
+  left: calc(100% + 6px);
+  margin-top: 0;
+  z-index: 4;
+}
+
+.u077-wrap.is-empty.is-mine {
+  left: auto;
+  right: calc(100% + 6px);
+}
+
+.u077-chip {
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--ux-surface-2);
+  box-shadow: inset 0 0 0 1px var(--ux-line);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    box-shadow 0.2s,
+    background-color 0.2s,
+    transform 0.3s var(--ux-spring);
+}
+
+.u077-chip:hover {
+  background: var(--ux-surface-3);
+}
+
+.u077-chip b {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ux-ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.u077-chip[aria-pressed='true'] {
+  background: var(--ux-accent-soft);
+  box-shadow: inset 0 0 0 1.5px var(--ux-accent);
+}
+
+.u077-chip[aria-pressed='true'] b {
+  color: var(--ux-accent);
+}
+
+.u077-chip:active {
+  transform: scale(0.9);
+}
+
+.u077-chip.pop {
+  animation: u077-pop 0.45s var(--ux-spring);
+}
+
+@keyframes u077-pop {
+  0% {
+    transform: scale(0.5);
+  }
+  60% {
+    transform: scale(1.14);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+.u077-add {
+  width: 26px;
+  height: 26px;
+  border: 0;
+  padding: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--ux-surface-2);
+  color: var(--ux-ink-3);
+  cursor: pointer;
+  box-shadow: inset 0 0 0 1px var(--ux-line);
+  opacity: 0;
+  transition:
+    opacity 0.15s,
+    background-color 0.2s,
+    color 0.2s,
+    transform 0.3s var(--ux-spring);
+}
+
+.u077-wrap.has-reactions .u077-add,
+.message:hover .u077-add,
+.message:focus-within .u077-add,
+.u077-add[aria-expanded='true'] {
+  opacity: 1;
+}
+
+.u077-add:hover,
+.u077-add[aria-expanded='true'] {
+  background: var(--ux-surface-3);
+  color: var(--ux-ink);
+}
+
+.u077-chip:focus-visible,
+.u077-add:focus-visible,
+.u077-e:focus-visible,
+.u077-more:focus-visible {
+  outline: 2px solid var(--ux-accent);
+  outline-offset: 2px;
+}
+
+.u077-pop {
+  position: absolute;
+  z-index: 30;
+  bottom: calc(100% + 10px);
+  left: 0;
+  padding: 6px 8px;
+  border-radius: 999px;
+  background: var(--ux-surface);
+  box-shadow:
+    0 0 0 1px var(--ux-line),
+    0 18px 36px -14px var(--ux-shadow-strong);
+  transform-origin: 18px calc(100% + 8px);
+  animation: u077-pop-in 0.28s var(--ux-spring) both;
+}
+
+.u077-wrap.is-mine .u077-pop {
+  left: auto;
+  right: 0;
+  transform-origin: calc(100% - 18px) calc(100% + 8px);
+}
+
+.u077-pop.is-expanded {
+  padding: 0;
+  border-radius: 18px;
+  background: transparent;
+  box-shadow: none;
+}
+
+@keyframes u077-pop-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.75) translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.u077-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.u077-e {
+  width: 34px;
+  height: 34px;
+  border: 0;
+  padding: 0;
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+  font-size: 20px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  font-family: 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif;
+  transition:
+    transform 0.25s var(--ux-spring),
+    background-color 0.15s;
+}
+
+.u077-e:hover,
+.u077-e:focus-visible {
+  background: var(--ux-surface-2);
+  transform: scale(1.22);
+}
+
+.u077-e[aria-pressed='true'] {
+  background: var(--ux-accent-soft);
+}
+
+.u077-e:active {
+  transform: scale(0.9);
+}
+
+.u077-more {
+  width: 30px;
+  height: 30px;
+  margin-left: 2px;
+  border: 0;
+  padding: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--ux-surface-2);
+  color: var(--ux-ink-2);
+  cursor: pointer;
+  transition:
+    background-color 0.15s,
+    color 0.15s,
+    transform 0.2s var(--ux-spring);
+}
+
+.u077-more:hover {
+  background: var(--ux-surface-3);
+  color: var(--ux-ink);
+  transform: scale(1.08);
+}
+
+@media (hover: none) {
+  .u077-add {
+    opacity: 0.72;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .u077-chip,
+  .u077-add,
+  .u077-e,
+  .u077-more {
+    transition: none;
+  }
+  .u077-chip.pop,
+  .u077-pop {
+    animation: none;
+  }
+}

@@ -9,6 +9,7 @@ import type {
   MemberResponse,
   MessageResponse,
   PageResponse,
+  ReactionSummary,
   ReadReceiptResponse,
   RenameConversationRequest,
   SendMessageRequest,
@@ -71,11 +72,13 @@ export async function getConversationMessages(
 
 export async function sendMessage(
   conversationId: number,
-  content: string
+  content: string,
+  attachmentIds?: number[]
 ): Promise<MessageResponse> {
   const body: SendMessageRequest = {
     conversationId,
     content: content.trim(),
+    ...(attachmentIds && attachmentIds.length > 0 ? { attachmentIds } : {}),
   };
   return apiFetch<MessageResponse>('/api/messages', {
     method: 'POST',
@@ -98,6 +101,22 @@ export async function editMessage(
 
 export async function deleteMessage(messageId: number): Promise<void> {
   return apiFetch<void>(`/api/messages/${messageId}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function toggleMessageReaction(
+  messageId: number,
+  emoji: string
+): Promise<ReactionSummary[]> {
+  return apiFetch<ReactionSummary[]>(`/api/messages/${messageId}/reactions`, {
+    method: 'PUT',
+    body: JSON.stringify({ emoji }),
+  });
+}
+
+export async function removeMessageReaction(messageId: number): Promise<ReactionSummary[]> {
+  return apiFetch<ReactionSummary[]>(`/api/messages/${messageId}/reactions`, {
     method: 'DELETE',
   });
 }

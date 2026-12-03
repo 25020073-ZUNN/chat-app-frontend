@@ -355,7 +355,11 @@ export class WebSocketManager {
   /**
    * Gửi tin nhắn mới qua STOMP /app/chat.send
    */
-  public sendMessage(conversationId: number, content: string): boolean {
+  public sendMessage(
+    conversationId: number,
+    content: string,
+    attachmentIds?: number[]
+  ): boolean {
     if (!this.client || !this.client.connected) {
       return false;
     }
@@ -366,6 +370,7 @@ export class WebSocketManager {
         body: JSON.stringify({
           conversationId,
           content: content.trim(),
+          ...(attachmentIds && attachmentIds.length > 0 ? { attachmentIds } : {}),
         }),
       });
       return true;
@@ -439,6 +444,29 @@ export class WebSocketManager {
       return true;
     } catch (err) {
       console.error('Lỗi khi gửi trạng thái đang nhập qua STOMP:', err);
+      return false;
+    }
+  }
+
+  /**
+   * Thêm, đổi hoặc bỏ biểu cảm (reaction) qua STOMP /app/chat.react
+   */
+  public sendReaction(messageId: number, emoji: string | null): boolean {
+    if (!this.client || !this.client.connected) {
+      return false;
+    }
+
+    try {
+      this.client.publish({
+        destination: '/app/chat.react',
+        body: JSON.stringify({
+          messageId,
+          emoji,
+        }),
+      });
+      return true;
+    } catch (err) {
+      console.error('Lỗi khi gửi biểu cảm qua STOMP:', err);
       return false;
     }
   }

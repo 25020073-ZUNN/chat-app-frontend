@@ -1,0 +1,304 @@
+/* Lucian UX/UI Prompt #477 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#477 */
+/* Ported for CHATZUN with full lazy-loaded Unicode dataset and --ux-* theme tokens. */
+
+.u477-pk {
+  width: 332px;
+  max-width: calc(100vw - 24px);
+  padding: 10px;
+  border-radius: 18px;
+  background: var(--ux-surface);
+  color: var(--ux-ink);
+  box-shadow:
+    0 0 0 1px var(--ux-line),
+    0 2px 4px -2px var(--ux-shadow),
+    0 24px 44px -26px var(--ux-shadow-strong);
+  display: flex;
+  flex-direction: column;
+  user-select: none;
+}
+
+.u477-sr {
+  position: relative;
+  display: block;
+}
+
+.u477-sr svg {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  margin-top: -7px;
+  fill: none;
+  stroke: var(--ux-ink-3);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+
+.u477-q {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px 0 31px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--ux-surface-2);
+  box-shadow: inset 0 0 0 1px var(--ux-line);
+  font-size: 13px;
+  color: var(--ux-ink);
+  outline: none;
+  transition: box-shadow 0.2s;
+}
+
+.u477-q::placeholder {
+  color: var(--ux-ink-3);
+}
+
+.u477-q:focus {
+  box-shadow:
+    inset 0 0 0 1px var(--ux-accent),
+    0 0 0 3px var(--ux-accent-soft);
+}
+
+.u477-q:focus-visible {
+  outline: none;
+}
+
+.u477-rc {
+  display: flex;
+  align-items: center;
+  height: 36px;
+  margin: 5px 0 3px;
+  padding: 0 0 0 6px;
+  border-bottom: 1px solid var(--ux-line);
+}
+
+.u477-rc > svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-right: 6px;
+  fill: none;
+  stroke: var(--ux-ink-3);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.u477-rl {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.u477-rl::-webkit-scrollbar {
+  display: none;
+}
+
+.u477-tabs {
+  position: relative;
+  display: flex;
+  height: 30px;
+  margin: 2px 0 5px;
+}
+
+.u477-tab {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--ux-ink-3);
+  cursor: pointer;
+  transition: color 0.25s;
+}
+
+.u477-tab:hover {
+  color: var(--ux-ink-2);
+}
+
+.u477-tab[aria-selected='true'] {
+  color: var(--ux-accent);
+}
+
+.u477-tab:focus-visible {
+  outline: 2px solid var(--ux-accent);
+  outline-offset: -2px;
+}
+
+.u477-tab svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 0.45s cubic-bezier(0.34, 1.8, 0.5, 1);
+}
+
+.u477-tab[aria-selected='true'] svg {
+  transform: scale(1.12);
+}
+
+.u477-ind {
+  position: absolute;
+  left: 0;
+  top: 2px;
+  bottom: 2px;
+  width: calc(100% / 9);
+  border-radius: 8px;
+  background: var(--ux-accent-soft);
+  transform: translateX(calc(var(--u477-i, 0) * 100%));
+  transition:
+    transform 0.45s cubic-bezier(0.34, 1.35, 0.5, 1),
+    opacity 0.2s;
+  pointer-events: none;
+}
+
+.u477-tabs.is-off .u477-ind {
+  opacity: 0;
+}
+
+.u477-cat-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 4px 4px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--ux-ink-3);
+}
+
+.u477-g {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  grid-auto-rows: 34px;
+  height: 216px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  align-content: start;
+  padding-right: 2px;
+}
+
+.u477-g.is-in .u477-e {
+  animation: u477-in 0.35s cubic-bezier(0.34, 1.5, 0.5, 1) both;
+  animation-delay: calc(var(--u477-d, 0) * 8ms);
+}
+
+@keyframes u477-in {
+  from {
+    opacity: 0;
+    transform: translateY(5px) scale(0.84);
+  }
+}
+
+@keyframes u477-pop {
+  0% {
+    transform: scale(0);
+  }
+  60% {
+    transform: scale(1.18);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+.u477-e {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  cursor: pointer;
+  font-size: 21px;
+  line-height: 1;
+  font-family: 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif;
+}
+
+.u477-e::before {
+  content: '';
+  position: absolute;
+  inset: 1px 2px;
+  border-radius: 9px;
+  background: var(--ux-surface-2);
+  opacity: 0;
+  transform: scale(0.6);
+  transition:
+    opacity 0.15s,
+    transform 0.3s cubic-bezier(0.34, 1.6, 0.5, 1);
+}
+
+.u477-e span {
+  position: relative;
+  display: block;
+  transition: transform 0.38s cubic-bezier(0.34, 1.9, 0.5, 1);
+}
+
+.u477-e:hover::before,
+.u477-e:focus-visible::before {
+  opacity: 1;
+  transform: none;
+}
+
+.u477-e:hover span,
+.u477-e:focus-visible span {
+  transform: scale(1.36) translateY(-1px);
+}
+
+.u477-e:active span {
+  transform: scale(1.12);
+  transition-duration: 0.1s;
+}
+
+.u477-e:focus-visible {
+  outline: none;
+}
+
+.u477-e:focus-visible::before {
+  box-shadow: inset 0 0 0 2px var(--ux-accent);
+}
+
+.u477-rl .u477-e {
+  width: 34px;
+  flex: none;
+}
+
+.u477-rl .u477-e.is-new {
+  animation: u477-pop 0.5s cubic-bezier(0.34, 1.8, 0.5, 1) both;
+}
+
+.u477-no {
+  grid-column: 1 / -1;
+  align-self: center;
+  margin: 28px 0;
+  font-size: 12.5px;
+  color: var(--ux-ink-3);
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .u477-tab svg,
+  .u477-ind,
+  .u477-e::before,
+  .u477-e span {
+    transition: none;
+  }
+  .u477-g.is-in .u477-e,
+  .u477-rl .u477-e.is-new {
+    animation: none;
+  }
+}

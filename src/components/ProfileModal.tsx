@@ -1,12 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Camera,
   CheckCircle2,
   Eye,
   EyeOff,
   Lock,
   Moon,
   Sun,
+  Trash2,
   User,
   X,
 } from 'lucide-react';
@@ -15,15 +17,22 @@ import {
   getCurrentUserProfile,
   updateCurrentUserProfile,
 } from '../api/chat';
+import { deleteUserAvatar, uploadUserAvatar } from '../api/media';
+import { useAuthorizedMedia } from '../hooks/useAuthorizedMedia';
 import type { Theme } from '../hooks/useTheme';
 import type { UserProfile } from '../types/chat';
 import { getErrorMessage, getInitials } from '../utils/format';
 import { Avatar } from './Avatar';
+import { AvatarCropEditor } from './lucian/AvatarCropEditor';
+
+const ALLOWED_AVATAR_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const MAX_AVATAR_SIZE = 5 * 1024 * 1024;
 
 interface ProfileModalProps {
   currentUsername: string;
   theme: Theme;
   onToggleTheme: () => void;
+  onAvatarChange?: (avatarUrl: string | null) => void;
   onClose: () => void;
 }
 
@@ -33,12 +42,19 @@ export function ProfileModal({
   currentUsername,
   theme,
   onToggleTheme,
+  onAvatarChange,
   onClose,
 }: ProfileModalProps) {
   const [activeTab, setActiveTab] = useState<ProfileTab>('profile');
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loadingProfile, setLoadingProfile] = useState(true);
   const [profileLoadError, setProfileLoadError] = useState<string | null>(null);
+
+  // Avatar crop & upload state
+  const avatarInputRef = useRef<HTMLInputElement>(null);
+  const [pendingAvatarFile, setPendingAvatarFile] = useState<File | null>(null);
+  const [savingAvatar, setSavingAvatar] = useState(false);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
 
   // Profile form state
   const [displayName, setDisplayName] = useState('');
@@ -57,7 +73,8 @@ export function ProfileModal({
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
 
-  const isBusy = savingProfile || savingPassword;
+  const isBusy = savingProfile || savingPassword || savingAvatar;
+  const currentAvatarBlobUrl = useAuthorizedMedia(profile?.avatarUrl);
 
   useEffect(() => {
     let cancelled = false;
@@ -148,6 +165,62 @@ export function ProfileModal({
     }
   }
 
+  function handleAvatarFileSelected(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+
+    setProfileError(null);
+    setProfileSuccess(null);
+    setAvatarError(null);
+
+    if (!ALLOWED_AVATAR_TYPES.has(file.type)) {
+      setProfileError('Chỉ hỗ trợ ảnh định dạng JPEG, PNG hoặc WebP.');
+      return;
+    }
+    if (file.size > MAX_AVATAR_SIZE) {
+      setProfileError('Ảnh đại diện không được vượt quá 5 MB.');
+      return;
+    }
+    setPendingAvatarFile(file);
+  }
+
+  async function handleSaveCroppedAvatar(croppedBlob: Blob) {
+    if (savingAvatar) return;
+    setSavingAvatar(true);
+    setAvatarError(null);
+    setProfileError(null);
+    setProfileSuccess(null);
+    try {
+      const updated = await uploadUserAvatar(croppedBlob, 'avatar.png');
+      setProfile(updated);
+      onAvatarChange?.(updated.avatarUrl ?? null);
+      setPendingAvatarFile(null);
+      setProfileSuccess('Đã cập nhật ảnh đại diện thành công.');
+    } catch (err: unknown) {
+      setAvatarError(getErrorMessage(err, 'Không thể tải lên ảnh đại diện'));
+    } finally {
+      setSavingAvatar(false);
+    }
+  }
+
+  async function handleRemoveAvatar() {
+    if (savingAvatar) return;
+    setSavingAvatar(true);
+    setProfileError(null);
+    setProfileSuccess(null);
+    try {
+      const updated = await deleteUserAvatar();
+      setProfile(updated);
+      onAvatarChange?.(null);
+      setProfileSuccess('Đã xóa ảnh đại diện.');
+    } catch (err: unknown) {
+      setProfileError(getErrorMessage(err, 'Không thể xóa ảnh đại diện'));
+    } finally {
+      setSavingAvatar(false);
+    }
+  }
+
   const avatarName = displayName.trim() || profile?.username || currentUsername;
 
   return (
@@ -212,13 +285,73 @@ export function ProfileModal({
               <AlertCircle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
               <span>{profileLoadError}</span>
             </div>
+          ) : pendingAvatarFile ? (
+            <div className="profile-crop-wrap">
+              <input
+                ref={avatarInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                hidden
+                onChange={handleAvatarFileSelected}
+              />
+              <AvatarCropEditor
+                key={`${pendingAvatarFile.name}-${pendingAvatarFile.size}-${pendingAvatarFile.lastModified}`}
+                file={pendingAvatarFile}
+                initials={getInitials(avatarName)}
+                currentAvatarBlobUrl={currentAvatarBlobUrl}
+                saving={savingAvatar}
+                error={avatarError}
+                onSelectAnother={() => avatarInputRef.current?.click()}
+                onCancel={() => {
+                  setPendingAvatarFile(null);
+                  setAvatarError(null);
+                }}
+                onSave={handleSaveCroppedAvatar}
+              />
+            </div>
           ) : (
             <form className="modal-form" onSubmit={(e) => void handleSaveProfile(e)}>
               <div className="profile-modal-header">
-                <Avatar initials={getInitials(avatarName)} tone="teal" size="lg" />
+                <Avatar
+                  initials={getInitials(avatarName)}
+                  src={profile?.avatarUrl}
+                  alt={avatarName}
+                  tone="teal"
+                  size="lg"
+                />
                 <div className="profile-modal-identity">
                   <strong>{profile?.username ?? currentUsername}</strong>
                   <span>{profile?.email ?? ''}</span>
+                </div>
+                <div className="profile-avatar-actions">
+                  <input
+                    ref={avatarInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    hidden
+                    onChange={handleAvatarFileSelected}
+                  />
+                  <button
+                    type="button"
+                    className="profile-avatar-btn"
+                    onClick={() => avatarInputRef.current?.click()}
+                    disabled={isBusy}
+                  >
+                    <Camera size={14} />
+                    <span>{profile?.avatarUrl ? 'Đổi ảnh' : 'Tải ảnh'}</span>
+                  </button>
+                  {profile?.avatarUrl && (
+                    <button
+                      type="button"
+                      className="profile-avatar-btn danger"
+                      onClick={() => void handleRemoveAvatar()}
+                      disabled={isBusy}
+                      aria-label="Xóa ảnh đại diện"
+                    >
+                      <Trash2 size={14} />
+                      <span>Xóa ảnh</span>
+                    </button>
+                  )}
                 </div>
               </div>
 

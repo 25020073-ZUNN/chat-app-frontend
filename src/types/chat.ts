@@ -14,6 +14,7 @@ export interface ConversationResponse {
   unreadCount?: number;
   lastReadMessageId?: number | null;
   peerLastReadMessageId?: number | null;
+  participantAvatarUrl?: string | null;
 }
 
 export interface PresenceEvent {
@@ -34,6 +35,7 @@ export interface UserProfile {
   email: string;
   displayName: string | null;
   bio: string | null;
+  avatarUrl?: string | null;
 }
 
 export interface UpdateProfileRequest {
@@ -62,11 +64,13 @@ export interface MemberResponse {
   username: string;
   role: MemberRole;
   joinedAt: string;
+  avatarUrl?: string | null;
 }
 
 export interface UserSearchResult {
   id: number;
   username: string;
+  avatarUrl?: string | null;
 }
 
 export interface AddMembersRequest {
@@ -86,13 +90,37 @@ export interface EditMessageRequest {
   content: string;
 }
 
+export type AttachmentKind = 'IMAGE' | 'FILE';
+
+export interface AttachmentResponse {
+  id: number;
+  kind: AttachmentKind;
+  originalFilename: string;
+  contentType: string;
+  sizeBytes: number;
+  width: number | null;
+  height: number | null;
+  url: string;
+  downloadUrl: string;
+  createdAt: string;
+}
+
+export interface ReactionSummary {
+  emoji: string;
+  count: number;
+  usernames: string[];
+}
+
 export interface MessageResponse {
   id: number;
   conversationId: number;
   senderUsername: string;
+  senderAvatarUrl?: string | null;
   content: string;
   createdAt: string;
   editedAt: string | null;
+  attachments?: AttachmentResponse[];
+  reactions?: ReactionSummary[];
 }
 
 export interface PageResponse<T> {
@@ -109,6 +137,7 @@ export interface PageResponse<T> {
 export interface SendMessageRequest {
   conversationId: number;
   content: string;
+  attachmentIds?: number[];
 }
 
 export type WsEventType =
@@ -121,16 +150,20 @@ export type WsEventType =
   | 'TYPING'
   | 'MESSAGE_CREATED'
   | 'MESSAGE_UPDATED'
-  | 'MESSAGE_DELETED';
+  | 'MESSAGE_DELETED'
+  | 'MESSAGE_REACTION_UPDATED';
 
 export interface WsChatMessageEvent {
   type: WsEventType;
   id?: number | null;
   conversationId: number;
   sender?: string | null;
+  senderAvatarUrl?: string | null;
   content?: string | null;
   createdAt?: string | null;
   editedAt?: string | null;
+  attachments?: AttachmentResponse[];
+  reactions?: ReactionSummary[];
 }
 
 export type WsConnectionStatus = 'connected' | 'connecting' | 'disconnected';

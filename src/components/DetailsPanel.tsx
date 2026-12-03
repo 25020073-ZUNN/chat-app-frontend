@@ -15,6 +15,7 @@ interface DetailsPanelProps {
   conversation: ConversationResponse;
   currentUser: AuthUser | null;
   userInitials: string;
+  userAvatarUrl?: string | null;
   groupMembers: MemberResponse[];
   onlineUsers: Set<string>;
   isGroupOwner: boolean;
@@ -30,6 +31,7 @@ export function DetailsPanel({
   conversation,
   currentUser,
   userInitials,
+  userAvatarUrl,
   groupMembers,
   onlineUsers,
   isGroupOwner,
@@ -98,6 +100,12 @@ export function DetailsPanel({
       <div className="details-profile">
         <Avatar
           initials={getInitials(displayName)}
+          src={
+            conversation.conversationType === 'DIRECT'
+              ? conversation.participantAvatarUrl
+              : null
+          }
+          alt={displayName}
           tone={getTone(conversation.conversationId)}
           size="lg"
           online={
@@ -225,6 +233,8 @@ export function DetailsPanel({
               <div className="member-row">
                 <Avatar
                   initials={userInitials}
+                  src={userAvatarUrl}
+                  alt={currentUser?.username}
                   tone="teal"
                   size="sm"
                   online={Boolean(currentUser?.username && onlineUsers.has(currentUser.username))}
@@ -238,6 +248,8 @@ export function DetailsPanel({
                 <div className="member-row">
                   <Avatar
                     initials={getInitials(conversation.participantUsername)}
+                    src={conversation.participantAvatarUrl}
+                    alt={conversation.participantUsername}
                     tone={getTone(conversation.participantUsername)}
                     size="sm"
                     online={onlineUsers.has(conversation.participantUsername)}
@@ -273,6 +285,8 @@ export function DetailsPanel({
                 <div key={member.userId} className="member-row">
                   <Avatar
                     initials={getInitials(member.username)}
+                    src={isMe ? (userAvatarUrl ?? member.avatarUrl) : member.avatarUrl}
+                    alt={member.username}
                     tone={getTone(member.userId)}
                     size="sm"
                     online={isOnline}

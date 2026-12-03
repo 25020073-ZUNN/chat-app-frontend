@@ -4,16 +4,26 @@ import {
   ArrowDown,
   ArrowUp,
   ChevronUp,
+  ImagePlus,
   Menu,
   PanelRight,
+  Paperclip,
   Plus,
+  RotateCw,
   Search,
+  Smile,
   X,
 } from 'lucide-react';
 import { searchConversationMessages } from '../api/chat';
+import { deleteAttachment, uploadAttachment } from '../api/media';
 import { wsManager } from '../api/websocket';
 import type { AuthUser } from '../types/auth';
-import type { ConversationResponse, MessageResponse, WsConnectionStatus } from '../types/chat';
+import type {
+  AttachmentResponse,
+  ConversationResponse,
+  MessageResponse,
+  WsConnectionStatus,
+} from '../types/chat';
 import {
   formatDayLabel,
   formatTime,
@@ -24,12 +34,53 @@ import {
   getTone,
   shouldGroupMessages,
 } from '../utils/format';
+import { getFileExtension } from '../utils/fileFormat';
 import { Avatar } from './Avatar';
+import { EmojiPicker } from './lucian/EmojiPicker';
+import { FileDropOverlay } from './lucian/FileDropOverlay';
+import { ImageLightbox, type LightboxOriginRect } from './lucian/ImageLightbox';
+import { UploadProgressPanel, type PendingFileItem } from './lucian/UploadProgressPanel';
 import { MessageItem } from './MessageItem';
 
 const TYPING_THROTTLE_MS = 2000;
 const TYPING_IDLE_MS = 3000;
 const SEARCH_DEBOUNCE_MS = 300;
+const MAX_PENDING_ATTACHMENTS = 10;
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const MAX_FILE_BYTES = 20 * 1024 * 1024;
+const ACCEPTED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+const ACCEPTED_FILE_EXTENSIONS = new Set([
+  'pdf',
+  'doc',
+  'docx',
+  'xls',
+  'xlsx',
+  'ppt',
+  'pptx',
+  'txt',
+  'csv',
+  'md',
+  'json',
+  'zip',
+]);
+const FILE_INPUT_ACCEPT =
+  '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.md,.json,.zip';
+
+interface PendingImage {
+  localId: string;
+  file: File;
+  previewUrl: string;
+  progress: number;
+  status: 'uploading' | 'ready' | 'error';
+  attachment?: AttachmentResponse;
+  error?: string;
+}
+
+interface LightboxState {
+  images: AttachmentResponse[];
+  index: number;
+  originRect: LightboxOriginRect;
+}
 
 function renderHighlightedSnippet(text: string, query: string): React.ReactNode {
   const trimmed = query.trim();
@@ -51,6 +102,7 @@ function renderHighlightedSnippet(text: string, query: string): React.ReactNode 
 interface ChatAreaProps {
   currentUser: AuthUser | null;
   userInitials: string;
+  userAvatarUrl?: string | null;
   activeConversation: ConversationResponse | null;
   onlineUsers: Set<string>;
   typingUsers: string[];
@@ -72,8 +124,9 @@ interface ChatAreaProps {
   onDismissSendError: () => void;
   onReloadMessages: () => void;
   onLoadOlderMessages: () => void;
-  onSendMessage: (content: string) => Promise<boolean>;
+  onSendMessage: (content: string, attachmentIds?: number[]) => Promise<boolean>;
   onEditMessage: (messageId: number, content: string) => Promise<MessageResponse>;
+  onReactMessage: (messageId: number, emoji: string) => Promise<void>;
   onRequestDeleteMessage: (message: MessageResponse) => void;
   onOpenNewChat: () => void;
 }
@@ -81,6 +134,7 @@ interface ChatAreaProps {
 export function ChatArea({
   currentUser,
   userInitials,
+  userAvatarUrl,
   activeConversation,
   onlineUsers,
   typingUsers,
@@ -104,10 +158,17 @@ export function ChatArea({
   onLoadOlderMessages,
   onSendMessage,
   onEditMessage,
+  onReactMessage,
   onRequestDeleteMessage,
   onOpenNewChat,
 }: ChatAreaProps) {
   const [draft, setDraft] = useState('');
+  const [isEmojiPickerOpen, setIsEmojiPickerOpen] = useState(false);
+  const [pendingImages, setPendingImages] = useState<PendingImage[]>([]);
+  const [pendingFiles, setPendingFiles] = useState<PendingFileItem[]>([]);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const [mediaSelectError, setMediaSelectError] = useState<string | null>(null);
+  const [lightbox, setLightbox] = useState<LightboxState | null>(null);
   const [activeMenuMessageId, setActiveMenuMessageId] = useState<number | null>(null);
   const [editingMessageId, setEditingMessageId] = useState<number | null>(null);
   const [editDraft, setEditDraft] = useState('');
@@ -123,6 +184,13 @@ export function ChatArea({
   const [hasSearched, setHasSearched] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const emojiWrapRef = useRef<HTMLDivElement | null>(null);
+  const emojiToggleRef = useRef<HTMLButtonElement | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingImagesRef = useRef<PendingImage[]>([]);
+  const pendingFilesRef = useRef<PendingFileItem[]>([]);
+  const dragDepthRef = useRef(0);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const searchVersionRef = useRef(0);
   const lastTypingSentAtRef = useRef(0);
@@ -265,6 +333,35 @@ export function ChatArea({
     el.style.overflowY = el.scrollHeight > 140 ? 'auto' : 'hidden';
   }, [draft]);
 
+  // Close composer emoji picker on outside pointerdown
+  useEffect(() => {
+    if (!isEmojiPickerOpen) return;
+    function handleOutside(e: PointerEvent) {
+      if (emojiWrapRef.current && !emojiWrapRef.current.contains(e.target as Node)) {
+        setIsEmojiPickerOpen(false);
+      }
+    }
+    document.addEventListener('pointerdown', handleOutside, true);
+    return () => document.removeEventListener('pointerdown', handleOutside, true);
+  }, [isEmojiPickerOpen]);
+
+  function handleInsertEmoji(emoji: string) {
+    const el = textareaRef.current;
+    if (!el) {
+      handleDraftChange(draft + emoji);
+      return;
+    }
+    const start = el.selectionStart ?? draft.length;
+    const end = el.selectionEnd ?? start;
+    const nextValue = draft.slice(0, start) + emoji + draft.slice(end);
+    handleDraftChange(nextValue);
+    const nextCaret = start + emoji.length;
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(nextCaret, nextCaret);
+    });
+  }
+
   function handleStartEdit(msg: MessageResponse) {
     setEditingMessageId(msg.id);
     setEditDraft(msg.content);
@@ -324,14 +421,364 @@ export function ChatArea({
     }, TYPING_IDLE_MS);
   }
 
+  // Keep refs in sync and revoke preview ObjectURLs on unmount
+  useEffect(() => {
+    pendingImagesRef.current = pendingImages;
+  }, [pendingImages]);
+
+  useEffect(() => {
+    pendingFilesRef.current = pendingFiles;
+  }, [pendingFiles]);
+
+  useEffect(() => {
+    return () => {
+      pendingImagesRef.current.forEach((item) => URL.revokeObjectURL(item.previewUrl));
+    };
+  }, []);
+
+  const uploadSinglePendingImage = useCallback(
+    (localId: string, file: File, conversationId: number) => {
+      void uploadAttachment(conversationId, file, (progress) => {
+        setPendingImages((prev) =>
+          prev.map((item) =>
+            item.localId === localId && item.status === 'uploading'
+              ? { ...item, progress }
+              : item
+          )
+        );
+      })
+        .then((attachment) => {
+          setPendingImages((prev) =>
+            prev.map((item) =>
+              item.localId === localId
+                ? { ...item, status: 'ready', progress: 100, attachment, error: undefined }
+                : item
+            )
+          );
+        })
+        .catch((err: unknown) => {
+          const msg = getErrorMessage(err, 'Không thể tải ảnh lên');
+          setPendingImages((prev) =>
+            prev.map((item) =>
+              item.localId === localId
+                ? { ...item, status: 'error', error: msg }
+                : item
+            )
+          );
+        });
+    },
+    []
+  );
+
+  const uploadSinglePendingFile = useCallback(
+    (localId: string, file: File, conversationId: number) => {
+      void uploadAttachment(conversationId, file, (progress) => {
+        setPendingFiles((prev) =>
+          prev.map((item) =>
+            item.localId === localId && item.status === 'uploading'
+              ? { ...item, progress }
+              : item
+          )
+        );
+      })
+        .then((attachment) => {
+          setPendingFiles((prev) =>
+            prev.map((item) =>
+              item.localId === localId
+                ? { ...item, status: 'ready', progress: 100, attachment, error: undefined }
+                : item
+            )
+          );
+        })
+        .catch((err: unknown) => {
+          const msg = getErrorMessage(err, 'Không thể tải tệp lên');
+          setPendingFiles((prev) =>
+            prev.map((item) =>
+              item.localId === localId
+                ? { ...item, status: 'error', error: msg }
+                : item
+            )
+          );
+        });
+    },
+    []
+  );
+
+  const enqueueImages = useCallback(
+    (files: File[]) => {
+      if (!activeConversation || files.length === 0) return;
+      setMediaSelectError(null);
+
+      const currentTotal = pendingImagesRef.current.length + pendingFilesRef.current.length;
+      const remainingSlots = MAX_PENDING_ATTACHMENTS - currentTotal;
+      if (remainingSlots <= 0) {
+        setMediaSelectError(
+          `Mỗi tin nhắn chỉ được đính kèm tối đa ${MAX_PENDING_ATTACHMENTS} tệp/ảnh.`
+        );
+        return;
+      }
+
+      const accepted: PendingImage[] = [];
+      let skippedMsg: string | null = null;
+
+      for (const file of files) {
+        if (accepted.length >= remainingSlots) {
+          skippedMsg = `Chỉ chọn tối đa ${MAX_PENDING_ATTACHMENTS} tệp/ảnh cho mỗi tin nhắn.`;
+          break;
+        }
+        if (file.type && !ACCEPTED_IMAGE_TYPES.has(file.type)) {
+          skippedMsg = 'Chỉ hỗ trợ ảnh định dạng JPEG, PNG, WebP hoặc GIF.';
+          continue;
+        }
+        if (file.size > MAX_IMAGE_BYTES) {
+          skippedMsg = 'Mỗi ảnh không được vượt quá 10 MB.';
+          continue;
+        }
+        const localId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        accepted.push({
+          localId,
+          file,
+          previewUrl: URL.createObjectURL(file),
+          progress: 0,
+          status: 'uploading',
+        });
+      }
+
+      if (skippedMsg) {
+        setMediaSelectError(skippedMsg);
+      }
+      if (accepted.length === 0) return;
+
+      setPendingImages((prev) => [...prev, ...accepted]);
+      const convId = activeConversation.conversationId;
+      accepted.forEach((item) => {
+        uploadSinglePendingImage(item.localId, item.file, convId);
+      });
+    },
+    [activeConversation, uploadSinglePendingImage]
+  );
+
+  const enqueueFiles = useCallback(
+    (files: File[]) => {
+      if (!activeConversation || files.length === 0) return;
+      setMediaSelectError(null);
+
+      const currentTotal = pendingImagesRef.current.length + pendingFilesRef.current.length;
+      const remainingSlots = MAX_PENDING_ATTACHMENTS - currentTotal;
+      if (remainingSlots <= 0) {
+        setMediaSelectError(
+          `Mỗi tin nhắn chỉ được đính kèm tối đa ${MAX_PENDING_ATTACHMENTS} tệp/ảnh.`
+        );
+        return;
+      }
+
+      const accepted: PendingFileItem[] = [];
+      let skippedMsg: string | null = null;
+
+      for (const file of files) {
+        if (accepted.length >= remainingSlots) {
+          skippedMsg = `Chỉ chọn tối đa ${MAX_PENDING_ATTACHMENTS} tệp/ảnh cho mỗi tin nhắn.`;
+          break;
+        }
+        const ext = getFileExtension(file.name);
+        if (!ext || !ACCEPTED_FILE_EXTENSIONS.has(ext)) {
+          skippedMsg =
+            'Chỉ hỗ trợ tệp PDF, Office (DOC/XLS/PPT), TXT, CSV, MD, JSON hoặc ZIP.';
+          continue;
+        }
+        if (file.size === 0) {
+          skippedMsg = 'Không thể tải lên tệp trống.';
+          continue;
+        }
+        if (file.size > MAX_FILE_BYTES) {
+          skippedMsg = 'Mỗi tệp không được vượt quá 20 MB.';
+          continue;
+        }
+        const localId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        accepted.push({
+          localId,
+          file,
+          progress: 0,
+          status: 'uploading',
+        });
+      }
+
+      if (skippedMsg) {
+        setMediaSelectError(skippedMsg);
+      }
+      if (accepted.length === 0) return;
+
+      setPendingFiles((prev) => [...prev, ...accepted]);
+      const convId = activeConversation.conversationId;
+      accepted.forEach((item) => {
+        uploadSinglePendingFile(item.localId, item.file, convId);
+      });
+    },
+    [activeConversation, uploadSinglePendingFile]
+  );
+
+  const enqueueDroppedFiles = useCallback(
+    (files: File[]) => {
+      if (files.length === 0) return;
+      const images: File[] = [];
+      const docs: File[] = [];
+      for (const file of files) {
+        if (file.type && ACCEPTED_IMAGE_TYPES.has(file.type)) {
+          images.push(file);
+        } else {
+          docs.push(file);
+        }
+      }
+      if (images.length > 0) enqueueImages(images);
+      if (docs.length > 0) enqueueFiles(docs);
+    },
+    [enqueueFiles, enqueueImages]
+  );
+
+  function handleImageFileChange(event: React.ChangeEvent<HTMLInputElement>) {
+    const selected = Array.from(event.target.files ?? []);
+    event.target.value = '';
+    enqueueImages(selected);
+  }
+
+  function handleDocFileChange(event: React.ChangeEvent<HTMLInputElement>) {
+    const selected = Array.from(event.target.files ?? []);
+    event.target.value = '';
+    enqueueFiles(selected);
+  }
+
+  function handleDragEnter(event: React.DragEvent<HTMLElement>) {
+    if (!event.dataTransfer?.types?.includes('Files')) return;
+    event.preventDefault();
+    dragDepthRef.current += 1;
+    setIsDragOver(true);
+  }
+
+  function handleDragOver(event: React.DragEvent<HTMLElement>) {
+    if (!event.dataTransfer?.types?.includes('Files')) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+  }
+
+  function handleDragLeave(event: React.DragEvent<HTMLElement>) {
+    if (!event.dataTransfer?.types?.includes('Files')) return;
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
+      setIsDragOver(false);
+    }
+  }
+
+  function handleDrop(event: React.DragEvent<HTMLElement>) {
+    if (!event.dataTransfer?.types?.includes('Files')) return;
+    event.preventDefault();
+    dragDepthRef.current = 0;
+    setIsDragOver(false);
+    const dropped = Array.from(event.dataTransfer.files ?? []);
+    enqueueDroppedFiles(dropped);
+  }
+
+  function handleComposerPaste(event: React.ClipboardEvent<HTMLTextAreaElement>) {
+    const items = Array.from(event.clipboardData?.items ?? []);
+    const imageFiles: File[] = [];
+    for (const item of items) {
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) imageFiles.push(file);
+      }
+    }
+    if (imageFiles.length > 0) {
+      event.preventDefault();
+      enqueueImages(imageFiles);
+    }
+  }
+
+  function handleRetryPendingImage(localId: string) {
+    if (!activeConversation) return;
+    const target = pendingImagesRef.current.find((item) => item.localId === localId);
+    if (!target) return;
+    setPendingImages((prev) =>
+      prev.map((item) =>
+        item.localId === localId
+          ? { ...item, status: 'uploading', progress: 0, error: undefined }
+          : item
+      )
+    );
+    uploadSinglePendingImage(localId, target.file, activeConversation.conversationId);
+  }
+
+  function handleRemovePendingImage(localId: string) {
+    const target = pendingImagesRef.current.find((item) => item.localId === localId);
+    if (target) {
+      URL.revokeObjectURL(target.previewUrl);
+      if (target.attachment?.id != null) {
+        void deleteAttachment(target.attachment.id).catch(() => {
+          // Best-effort cleanup of unlinked upload
+        });
+      }
+    }
+    setPendingImages((prev) => prev.filter((item) => item.localId !== localId));
+    setMediaSelectError(null);
+  }
+
+  function handleRetryPendingFile(localId: string) {
+    if (!activeConversation) return;
+    const target = pendingFilesRef.current.find((item) => item.localId === localId);
+    if (!target) return;
+    setPendingFiles((prev) =>
+      prev.map((item) =>
+        item.localId === localId
+          ? { ...item, status: 'uploading', progress: 0, error: undefined }
+          : item
+      )
+    );
+    uploadSinglePendingFile(localId, target.file, activeConversation.conversationId);
+  }
+
+  function handleRemovePendingFile(localId: string) {
+    const target = pendingFilesRef.current.find((item) => item.localId === localId);
+    if (target?.attachment?.id != null) {
+      void deleteAttachment(target.attachment.id).catch(() => {
+        // Best-effort cleanup of unlinked upload
+      });
+    }
+    setPendingFiles((prev) => prev.filter((item) => item.localId !== localId));
+    setMediaSelectError(null);
+  }
+
+  const totalPendingCount = pendingImages.length + pendingFiles.length;
+  const hasUploadingAttachments =
+    pendingImages.some((img) => img.status === 'uploading') ||
+    pendingFiles.some((f) => f.status === 'uploading');
+  const readyAttachmentIds = [
+    ...pendingImages
+      .filter((img) => img.status === 'ready' && img.attachment != null)
+      .map((img) => img.attachment!.id),
+    ...pendingFiles
+      .filter((f) => f.status === 'ready' && f.attachment != null)
+      .map((f) => f.attachment!.id),
+  ];
+  const canSend =
+    !sending &&
+    !hasUploadingAttachments &&
+    (Boolean(draft.trim()) || readyAttachmentIds.length > 0);
+
   async function submitDraft() {
-    if (!activeConversation || sending) return;
+    if (!activeConversation || !canSend) return;
     const text = draft.trim();
-    if (!text) return;
+    const attachmentIds = readyAttachmentIds;
+    if (!text && attachmentIds.length === 0) return;
 
     stopTyping(activeConversation.conversationId);
-    const sent = await onSendMessage(text);
+    const sent = await onSendMessage(text, attachmentIds);
     if (sent) {
+      pendingImagesRef.current.forEach((item) => {
+        if (item.status === 'ready') {
+          URL.revokeObjectURL(item.previewUrl);
+        }
+      });
+      setPendingImages((prev) => prev.filter((item) => item.status !== 'ready'));
+      setPendingFiles((prev) => prev.filter((item) => item.status !== 'ready'));
+      setMediaSelectError(null);
       setDraft('');
       textareaRef.current?.focus();
     }
@@ -406,7 +853,14 @@ export function ChatArea({
         : null;
 
   return (
-    <main className="main">
+    <main
+      className="main"
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
+      <FileDropOverlay visible={isDragOver} />
       <header className="chat-header">
         <div className="chat-header-person">
           <button
@@ -419,6 +873,12 @@ export function ChatArea({
           </button>
           <Avatar
             initials={getInitials(displayName)}
+            src={
+              activeConversation.conversationType === 'DIRECT'
+                ? activeConversation.participantAvatarUrl
+                : null
+            }
+            alt={displayName}
             tone={getTone(activeConversation.conversationId)}
             online={isPeerOnline}
           />
@@ -622,10 +1082,14 @@ export function ChatArea({
           {!loadingMessages &&
             messages.map((message, index) => {
               const prev = index > 0 ? messages[index - 1] : undefined;
+              const next = index < messages.length - 1 ? messages[index + 1] : undefined;
               const prevDateKey = prev ? getDateKey(prev.createdAt) : '';
               const currentDateKey = getDateKey(message.createdAt);
+              const nextDateKey = next ? getDateKey(next.createdAt) : '';
               const showDaySeparator = Boolean(currentDateKey && currentDateKey !== prevDateKey);
+              const nextStartsNewDay = Boolean(nextDateKey && nextDateKey !== currentDateKey);
               const isGrouped = !showDaySeparator && shouldGroupMessages(prev, message);
+              const isLastInGroup = !next || nextStartsNewDay || !shouldGroupMessages(message, next);
               const isMine =
                 Boolean(currentUser) && message.senderUsername === currentUser?.username;
 
@@ -638,10 +1102,13 @@ export function ChatArea({
                   )}
                   <MessageItem
                     message={message}
+                    currentUsername={currentUser?.username ?? null}
                     isMine={isMine}
                     isGrouped={isGrouped}
+                    isLastInGroup={isLastInGroup}
                     isSeen={isMine && message.id === latestSeenOwnMessageId}
                     userInitials={userInitials}
+                    userAvatarUrl={userAvatarUrl}
                     isMenuOpen={activeMenuMessageId === message.id}
                     isEditing={editingMessageId === message.id}
                     editDraft={editDraft}
@@ -658,6 +1125,12 @@ export function ChatArea({
                       setActiveMenuMessageId(null);
                       onRequestDeleteMessage(msg);
                     }}
+                    onReact={(msgId, emoji) => {
+                      void onReactMessage(msgId, emoji);
+                    }}
+                    onOpenImageLightbox={(images, idx, originRect) =>
+                      setLightbox({ images, index: idx, originRect })
+                    }
                   />
                 </Fragment>
               );
@@ -683,13 +1156,142 @@ export function ChatArea({
             <span>{typingText}</span>
           </div>
         )}
+
+        {mediaSelectError && (
+          <div className="composer-media-error" role="alert">
+            <AlertCircle size={14} />
+            <span>{mediaSelectError}</span>
+            <button
+              type="button"
+              className="composer-media-error-close"
+              onClick={() => setMediaSelectError(null)}
+              aria-label="Đóng thông báo lỗi tệp"
+            >
+              <X size={13} />
+            </button>
+          </div>
+        )}
+
+        <UploadProgressPanel
+          items={pendingFiles}
+          onRetry={handleRetryPendingFile}
+          onRemove={handleRemovePendingFile}
+        />
+
+        {pendingImages.length > 0 && (
+          <div className="composer-media-strip" aria-label="Ảnh đã chọn">
+            {pendingImages.map((item) => (
+              <div
+                key={item.localId}
+                className={`composer-media-item ${item.status}`}
+                title={item.error || item.file.name}
+              >
+                <img src={item.previewUrl} alt={item.file.name} />
+                {item.status === 'uploading' && (
+                  <div className="composer-media-progress" aria-label={`Đang tải lên ${item.progress}%`}>
+                    <div
+                      className="composer-media-progress-bar"
+                      style={{ width: `${Math.max(8, item.progress)}%` }}
+                    />
+                  </div>
+                )}
+                {item.status === 'error' && (
+                  <button
+                    type="button"
+                    className="composer-media-retry"
+                    onClick={() => handleRetryPendingImage(item.localId)}
+                    title={item.error || 'Thử tải lại'}
+                    aria-label={`Thử tải lại ${item.file.name}`}
+                  >
+                    <RotateCw size={15} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="composer-media-remove"
+                  onClick={() => handleRemovePendingImage(item.localId)}
+                  aria-label={`Xóa ảnh ${item.file.name}`}
+                  title="Xóa ảnh"
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
         <form className="composer" onSubmit={handleSubmit}>
+          <input
+            ref={imageInputRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp,image/gif"
+            multiple
+            className="sr-only-input"
+            onChange={handleImageFileChange}
+            aria-label="Chọn ảnh để gửi"
+          />
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept={FILE_INPUT_ACCEPT}
+            multiple
+            className="sr-only-input"
+            onChange={handleDocFileChange}
+            aria-label="Chọn tệp đính kèm để gửi"
+          />
+          <button
+            type="button"
+            className="composer-tool-btn"
+            onClick={() => imageInputRef.current?.click()}
+            disabled={sending || totalPendingCount >= MAX_PENDING_ATTACHMENTS}
+            title="Gửi hình ảnh"
+            aria-label="Gửi hình ảnh"
+          >
+            <ImagePlus size={18} />
+          </button>
+          <button
+            type="button"
+            className="composer-tool-btn"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={sending || totalPendingCount >= MAX_PENDING_ATTACHMENTS}
+            title="Đính kèm tệp"
+            aria-label="Đính kèm tệp"
+          >
+            <Paperclip size={18} />
+          </button>
+          <div ref={emojiWrapRef} className="composer-emoji-wrap">
+            <button
+              ref={emojiToggleRef}
+              type="button"
+              className={`composer-tool-btn ${isEmojiPickerOpen ? 'active' : ''}`}
+              onClick={() => setIsEmojiPickerOpen((open) => !open)}
+              disabled={sending}
+              title="Chèn biểu tượng cảm xúc"
+              aria-label="Chèn biểu tượng cảm xúc"
+              aria-haspopup="dialog"
+              aria-expanded={isEmojiPickerOpen}
+            >
+              <Smile size={18} />
+            </button>
+            {isEmojiPickerOpen && (
+              <div className="composer-emoji-popover">
+                <EmojiPicker
+                  onSelect={handleInsertEmoji}
+                  onClose={() => {
+                    setIsEmojiPickerOpen(false);
+                    emojiToggleRef.current?.focus();
+                  }}
+                />
+              </div>
+            )}
+          </div>
           <textarea
             ref={textareaRef}
             rows={1}
             value={draft}
             onChange={(event) => handleDraftChange(event.target.value)}
             onKeyDown={handleComposerKeyDown}
+            onPaste={handleComposerPaste}
             placeholder={`Nhắn tin cho ${displayName}...`}
             aria-label="Nhập tin nhắn"
             disabled={sending}
@@ -698,13 +1300,22 @@ export function ChatArea({
             className="send-btn"
             type="submit"
             aria-label="Gửi tin nhắn"
-            disabled={sending || !draft.trim()}
+            disabled={!canSend}
           >
             <ArrowUp size={18} />
           </button>
         </form>
         <p className="composer-hint">Enter để gửi, Shift + Enter để xuống dòng</p>
       </div>
+
+      {lightbox && (
+        <ImageLightbox
+          images={lightbox.images}
+          initialIndex={lightbox.index}
+          originRect={lightbox.originRect}
+          onClose={() => setLightbox(null)}
+        />
+      )}
     </main>
   );
 }

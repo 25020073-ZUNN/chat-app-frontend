@@ -4,12 +4,14 @@ import './App.css';
 import { logout } from './api/auth';
 import {
   deleteGroupConversation,
+  getCurrentUserProfile,
   leaveGroupConversation,
   markConversationRead,
   removeGroupMember,
   renameGroupConversation,
 } from './api/chat';
 import { getStoredUser, UNAUTHORIZED_EVENT } from './api/client';
+import { clearAuthorizedMediaCache } from './api/media';
 import { wsManager } from './api/websocket';
 import { AddMembersModal } from './components/AddMembersModal';
 import { AuthModal } from './components/AuthModal';
@@ -31,6 +33,7 @@ import { getConversationDisplayName, getErrorMessage, getInitials } from './util
 
 export default function App() {
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => getStoredUser());
+  const [currentUserAvatarUrl, setCurrentUserAvatarUrl] = useState<string | null>(null);
   const [wsStatus, setWsStatus] = useState<WsConnectionStatus>('disconnected');
 
   const { theme, toggleTheme } = useTheme();
@@ -302,8 +305,10 @@ export default function App() {
       markReadTimerRef.current = null;
     }
     lastMarkedReadRef.current.clear();
+    clearAuthorizedMediaCache();
     wsManager.disconnect();
     setCurrentUser(null);
+    setCurrentUserAvatarUrl(null);
     resetConversations();
     resetMessages();
     resetGroupMembers();
@@ -324,17 +329,29 @@ export default function App() {
     };
   }, [resetAllSessionState]);
 
-  // Manage WebSocket connection lifecycle per logged-in user
+  // Manage WebSocket connection lifecycle & hydrate profile avatar per logged-in user
   useEffect(() => {
     if (!currentUser?.token) {
       wsManager.disconnect();
       return;
     }
 
+    let cancelled = false;
+    void getCurrentUserProfile()
+      .then((profile) => {
+        if (!cancelled) {
+          setCurrentUserAvatarUrl(profile.avatarUrl ?? null);
+        }
+      })
+      .catch(() => {
+        // Non-blocking: default initials avatar remains shown
+      });
+
     const unsubscribeStatus = wsManager.onStatusChange(setWsStatus);
     wsManager.connect(currentUser.token);
 
     return () => {
+      cancelled = true;
       unsubscribeStatus();
       wsManager.disconnect();
     };
@@ -503,7 +520,13 @@ export default function App() {
             aria-label="Mở hồ sơ cá nhân"
             disabled={!currentUser}
           >
-            <Avatar initials={userInitials} tone="teal" size="sm" />
+            <Avatar
+              initials={userInitials}
+              src={currentUserAvatarUrl}
+              alt={currentUser?.username}
+              tone="teal"
+              size="sm"
+            />
           </button>
         </nav>
 
@@ -518,6 +541,7 @@ export default function App() {
         <Sidebar
           currentUser={currentUser}
           userInitials={userInitials}
+          userAvatarUrl={currentUserAvatarUrl}
           wsStatus={wsStatus}
           theme={theme}
           conversations={filteredConversations}
@@ -550,6 +574,7 @@ export default function App() {
           key={`${currentUser?.username ?? 'guest'}-${activeConversationId ?? 'none'}`}
           currentUser={currentUser}
           userInitials={userInitials}
+          userAvatarUrl={currentUserAvatarUrl}
           activeConversation={activeConversation}
           onlineUsers={onlineUsers}
           typingUsers={messagesState.typingUsers}
@@ -575,6 +600,7 @@ export default function App() {
           }}
           onSendMessage={messagesState.send}
           onEditMessage={messagesState.edit}
+          onReactMessage={messagesState.react}
           onRequestDeleteMessage={(msg) => {
             setDeletingMessage(msg);
             setDeleteError(null);
@@ -593,6 +619,7 @@ export default function App() {
               conversation={activeConversation}
               currentUser={currentUser}
               userInitials={userInitials}
+              userAvatarUrl={currentUserAvatarUrl}
               groupMembers={groupMembers}
               onlineUsers={onlineUsers}
               isGroupOwner={isGroupOwner}
@@ -736,6 +763,7 @@ export default function App() {
           currentUsername={currentUser.username}
           theme={theme}
           onToggleTheme={toggleTheme}
+          onAvatarChange={setCurrentUserAvatarUrl}
           onClose={() => setIsProfileOpen(false)}
         />
       )}

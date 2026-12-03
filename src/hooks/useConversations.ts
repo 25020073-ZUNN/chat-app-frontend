@@ -158,12 +158,20 @@ export function useConversations({
               event.conversationId !== activeConversationIdRef.current &&
               Boolean(event.sender) &&
               event.sender !== currentUser.username;
+            const hasFile = event.attachments?.some((a) => a.kind === 'FILE');
+            const previewText =
+              event.content?.trim() ||
+              (hasFile
+                ? '[Tệp đính kèm]'
+                : event.attachments && event.attachments.length > 0
+                  ? '[Hình ảnh]'
+                  : '');
             setConversations((prev) =>
               applyMessageActivity(
                 prev,
                 event.conversationId,
                 event.id!,
-                event.content || '',
+                previewText,
                 event.createdAt!,
                 { incrementUnread: shouldIncrementUnread }
               ).list

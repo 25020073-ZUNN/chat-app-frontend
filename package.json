@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@stomp/stompjs": "^7.4.0",
+    "emojibase-data": "^18.0.0",
     "lucide-react": "^1.86.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8"

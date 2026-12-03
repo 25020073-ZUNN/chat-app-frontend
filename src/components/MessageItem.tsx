@@ -1,14 +1,107 @@
-import { AlertCircle, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
-import type { MessageResponse } from '../types/chat';
-import { formatClockTime, getInitials, getTone } from '../utils/format';
+import type { CSSProperties } from 'react';
+import { useState } from 'react';
+import { AlertCircle, Download, Loader2, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
+import { downloadAuthorizedFile } from '../api/media';
+import { useAuthorizedMedia } from '../hooks/useAuthorizedMedia';
+import type { AttachmentResponse, MessageResponse } from '../types/chat';
+import { formatClockTime, getErrorMessage, getInitials, getTone } from '../utils/format';
 import { Avatar } from './Avatar';
+import { formatFileSize, getFileBadgeInfo } from '../utils/fileFormat';
+import type { LightboxOriginRect } from './lucian/ImageLightbox';
+import { MessageReactions } from './lucian/MessageReactions';
+
+function MessageFileCard({ attachment }: { attachment: AttachmentResponse }) {
+  const [downloading, setDownloading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const badge = getFileBadgeInfo(attachment.originalFilename);
+
+  async function handleDownload() {
+    if (downloading) return;
+    setDownloading(true);
+    setError(null);
+    try {
+      await downloadAuthorizedFile(attachment.downloadUrl, attachment.originalFilename);
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'Không thể tải tệp xuống'));
+    } finally {
+      setDownloading(false);
+    }
+  }
+
+  return (
+    <div className="msg-file-card">
+      <span
+        className="msg-file-badge"
+        style={{ '--c': badge.color } as CSSProperties}
+        aria-hidden="true"
+      >
+        {badge.label}
+      </span>
+      <div className="msg-file-info">
+        <strong className="msg-file-name" title={attachment.originalFilename}>
+          {attachment.originalFilename}
+        </strong>
+        <span className="msg-file-meta">
+          {badge.typeLabel} · {formatFileSize(attachment.sizeBytes)}
+        </span>
+        {error && (
+          <span className="msg-file-err" role="alert">
+            {error}
+          </span>
+        )}
+      </div>
+      <button
+        type="button"
+        className="msg-file-download"
+        onClick={() => void handleDownload()}
+        disabled={downloading}
+        aria-label={`Tải xuống ${attachment.originalFilename}`}
+        title="Tải xuống"
+      >
+        {downloading ? <Loader2 size={15} className="spin-icon" /> : <Download size={15} />}
+      </button>
+    </div>
+  );
+}
+
+interface MessageImageThumbProps {
+  attachment: AttachmentResponse;
+  isSingle: boolean;
+  onClick: (rect: LightboxOriginRect) => void;
+}
+
+function MessageImageThumb({ attachment, isSingle, onClick }: MessageImageThumbProps) {
+  const src = useAuthorizedMedia(attachment.url);
+
+  return (
+    <button
+      type="button"
+      className={`msg-image-tile ${isSingle ? 'single' : ''}`}
+      onClick={(e) => {
+        const r = e.currentTarget.getBoundingClientRect();
+        onClick({ left: r.left, top: r.top, width: r.width, height: r.height });
+      }}
+      aria-label={`Xem ảnh ${attachment.originalFilename}`}
+      title={attachment.originalFilename}
+    >
+      {src ? (
+        <img src={src} alt={attachment.originalFilename} loading="lazy" />
+      ) : (
+        <span className="msg-image-placeholder" aria-hidden="true" />
+      )}
+    </button>
+  );
+}
 
 interface MessageItemProps {
   message: MessageResponse;
+  currentUsername?: string | null;
   isMine: boolean;
   isGrouped: boolean;
+  isLastInGroup?: boolean;
   isSeen?: boolean;
   userInitials: string;
+  userAvatarUrl?: string | null;
   isMenuOpen: boolean;
   isEditing: boolean;
   editDraft: string;
@@ -20,14 +113,23 @@ interface MessageItemProps {
   onSaveEdit: (messageId: number) => void;
   onCancelEdit: () => void;
   onRequestDelete: (message: MessageResponse) => void;
+  onReact?: (messageId: number, emoji: string) => void;
+  onOpenImageLightbox?: (
+    images: AttachmentResponse[],
+    index: number,
+    originRect: LightboxOriginRect
+  ) => void;
 }
 
 export function MessageItem({
   message,
+  currentUsername = null,
   isMine,
   isGrouped,
+  isLastInGroup = true,
   isSeen = false,
   userInitials,
+  userAvatarUrl,
   isMenuOpen,
   isEditing,
   editDraft,
@@ -39,10 +141,19 @@ export function MessageItem({
   onSaveEdit,
   onCancelEdit,
   onRequestDelete,
+  onReact,
+  onOpenImageLightbox,
 }: MessageItemProps) {
   const authorInitials = getInitials(message.senderUsername);
   const authorTone = getTone(message.senderUsername);
   const time = formatClockTime(message.createdAt);
+  const allAttachments = message.attachments ?? [];
+  const imageAttachments = allAttachments.filter((a) => a.kind === 'IMAGE');
+  const fileAttachments = allAttachments.filter((a) => a.kind === 'FILE');
+  const hasImages = imageAttachments.length > 0;
+  const hasFiles = fileAttachments.length > 0;
+  const hasMedia = hasImages || hasFiles;
+  const hasText = message.content.trim().length > 0;
 
   return (
     <article
@@ -51,10 +162,16 @@ export function MessageItem({
       }`}
     >
       {!isMine &&
-        (isGrouped ? (
-          <span className="avatar-spacer" aria-hidden="true" />
+        (isLastInGroup ? (
+          <Avatar
+            initials={authorInitials}
+            src={message.senderAvatarUrl}
+            alt={message.senderUsername}
+            tone={authorTone}
+            size="sm"
+          />
         ) : (
-          <Avatar initials={authorInitials} tone={authorTone} size="sm" />
+          <span className="avatar-spacer" aria-hidden="true" />
         ))}
 
       <div className="message-body">
@@ -112,7 +229,8 @@ export function MessageItem({
           </div>
         ) : (
           <>
-            <div className="bubble-row">
+            <div className="bubble-anchor">
+              <div className="bubble-row">
               {isMine && (
                 <div className="msg-menu-wrap" onClick={(e) => e.stopPropagation()}>
                   <button
@@ -152,11 +270,52 @@ export function MessageItem({
                 </div>
               )}
 
-              <div className="bubble" title={time}>
-                {message.content.split('\n').map((line, idx) => (
-                  <p key={idx}>{line || '\u00A0'}</p>
-                ))}
+              <div className={`bubble ${hasMedia ? 'has-media' : ''}`} title={time}>
+                {hasImages && (
+                  <div
+                    className={`msg-image-grid ${
+                      imageAttachments.length === 1
+                        ? 'count-1'
+                        : imageAttachments.length === 2
+                          ? 'count-2'
+                          : 'count-multi'
+                    }`}
+                  >
+                    {imageAttachments.map((att, idx) => (
+                      <MessageImageThumb
+                        key={att.id}
+                        attachment={att}
+                        isSingle={imageAttachments.length === 1}
+                        onClick={(rect) => onOpenImageLightbox?.(imageAttachments, idx, rect)}
+                      />
+                    ))}
+                  </div>
+                )}
+                {hasFiles && (
+                  <div className="msg-file-list">
+                    {fileAttachments.map((att) => (
+                      <MessageFileCard key={att.id} attachment={att} />
+                    ))}
+                  </div>
+                )}
+                {hasText && (
+                  <div className={hasMedia ? 'bubble-caption' : undefined}>
+                    {message.content.split('\n').map((line, idx) => (
+                      <p key={idx}>{line || '\u00A0'}</p>
+                    ))}
+                  </div>
+                )}
               </div>
+            </div>
+
+            {onReact && (
+              <MessageReactions
+                reactions={message.reactions ?? []}
+                currentUsername={currentUsername}
+                isMine={isMine}
+                onReact={(emoji) => onReact(message.id, emoji)}
+              />
+            )}
             </div>
 
             {(message.editedAt || (isMine && isSeen)) && (
@@ -177,10 +336,16 @@ export function MessageItem({
       </div>
 
       {isMine &&
-        (isGrouped ? (
-          <span className="avatar-spacer" aria-hidden="true" />
+        (isLastInGroup ? (
+          <Avatar
+            initials={userInitials}
+            src={userAvatarUrl ?? message.senderAvatarUrl}
+            alt="Bạn"
+            tone="teal"
+            size="sm"
+          />
         ) : (
-          <Avatar initials={userInitials} tone="teal" size="sm" />
+          <span className="avatar-spacer" aria-hidden="true" />
         ))}
     </article>
   );

@@ -6,16 +6,25 @@ const {
   mockGetCurrentUserProfile,
   mockUpdateCurrentUserProfile,
   mockChangeCurrentUserPassword,
+  mockDeleteUserAvatar,
 } = vi.hoisted(() => ({
   mockGetCurrentUserProfile: vi.fn(),
   mockUpdateCurrentUserProfile: vi.fn(),
   mockChangeCurrentUserPassword: vi.fn(),
+  mockDeleteUserAvatar: vi.fn(),
 }));
 
 vi.mock('../api/chat', () => ({
   getCurrentUserProfile: mockGetCurrentUserProfile,
   updateCurrentUserProfile: mockUpdateCurrentUserProfile,
   changeCurrentUserPassword: mockChangeCurrentUserPassword,
+}));
+
+vi.mock('../api/media', () => ({
+  uploadUserAvatar: vi.fn(),
+  deleteUserAvatar: mockDeleteUserAvatar,
+  fetchAuthorizedBlobUrl: vi.fn().mockResolvedValue(null),
+  getCachedMediaUrl: vi.fn().mockReturnValue(null),
 }));
 
 describe('ProfileModal', () => {
@@ -108,5 +117,44 @@ describe('ProfileModal', () => {
       expect(mockChangeCurrentUserPassword).toHaveBeenCalledWith('oldpass123', 'newpass123');
     });
     expect(await screen.findByText('Đổi mật khẩu thành công.')).toBeTruthy();
+  });
+
+  it('removes existing avatar and notifies parent', async () => {
+    const onAvatarChange = vi.fn();
+    mockGetCurrentUserProfile.mockResolvedValueOnce({
+      id: 1,
+      username: 'alice',
+      email: 'alice@example.com',
+      displayName: 'Alice',
+      bio: 'Hello',
+      avatarUrl: '/api/users/alice/avatar?v=1',
+    });
+    mockDeleteUserAvatar.mockResolvedValueOnce({
+      id: 1,
+      username: 'alice',
+      email: 'alice@example.com',
+      displayName: 'Alice',
+      bio: 'Hello',
+      avatarUrl: null,
+    });
+
+    render(
+      <ProfileModal
+        currentUsername="alice"
+        theme="light"
+        onToggleTheme={vi.fn()}
+        onAvatarChange={onAvatarChange}
+        onClose={vi.fn()}
+      />
+    );
+
+    const removeBtn = await screen.findByRole('button', { name: 'Xóa ảnh đại diện' });
+    fireEvent.click(removeBtn);
+
+    await waitFor(() => {
+      expect(mockDeleteUserAvatar).toHaveBeenCalledTimes(1);
+    });
+    expect(onAvatarChange).toHaveBeenCalledWith(null);
+    expect(await screen.findByText('Đã xóa ảnh đại diện.')).toBeTruthy();
   });
 });

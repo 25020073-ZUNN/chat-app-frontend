@@ -4,14 +4,47 @@ import {
   editMessage as editMessageApi,
   getConversationMessages,
   sendMessage as sendMessageApi,
+  toggleMessageReaction as toggleMessageReactionApi,
 } from '../api/chat';
 import { wsManager } from '../api/websocket';
 import type { AuthUser } from '../types/auth';
-import type { MessageResponse, WsChatMessageEvent } from '../types/chat';
+import type { MessageResponse, ReactionSummary, WsChatMessageEvent } from '../types/chat';
 import { getErrorMessage } from '../utils/format';
 
 const PAGE_SIZE = 50;
 const TYPING_TIMEOUT_MS = 4000;
+
+function computeOptimisticReactions(
+  existing: ReactionSummary[] | undefined,
+  username: string,
+  emoji: string
+): ReactionSummary[] {
+  const list = existing ?? [];
+  const hadSameEmoji = list.some((r) => r.emoji === emoji && r.usernames.includes(username));
+
+  // Remove user's previous reaction from any emoji
+  const cleaned: ReactionSummary[] = [];
+  for (const r of list) {
+    const nextUsers = r.usernames.filter((u) => u !== username);
+    if (nextUsers.length > 0) {
+      cleaned.push({ emoji: r.emoji, count: nextUsers.length, usernames: nextUsers });
+    }
+  }
+
+  if (hadSameEmoji) {
+    return cleaned;
+  }
+
+  const target = cleaned.find((r) => r.emoji === emoji);
+  if (target) {
+    return cleaned.map((r) =>
+      r.emoji === emoji
+        ? { ...r, count: r.usernames.length + 1, usernames: [...r.usernames, username] }
+        : r
+    );
+  }
+  return [...cleaned, { emoji, count: 1, usernames: [username] }];
+}
 
 interface TypingState {
   conversationId: number | null;
@@ -290,9 +323,12 @@ export function useMessages({
               id: event.id,
               conversationId: event.conversationId,
               senderUsername: event.sender || '',
+              senderAvatarUrl: event.senderAvatarUrl ?? null,
               content: event.content || '',
               createdAt: event.createdAt || new Date().toISOString(),
               editedAt: event.editedAt || null,
+              attachments: event.attachments ?? [],
+              reactions: event.reactions ?? [],
             };
 
             setState((prev) => {
@@ -337,10 +373,18 @@ export function useMessages({
           }
 
           if (event.id != null && event.createdAt) {
+            const hasFile = event.attachments?.some((a) => a.kind === 'FILE');
+            const previewText =
+              event.content?.trim() ||
+              (hasFile
+                ? '[Tệp đính kèm]'
+                : event.attachments && event.attachments.length > 0
+                  ? '[Hình ảnh]'
+                  : '');
             callbacksRef.current.onMessageActivity(
               event.conversationId,
               event.id,
-              event.content || '',
+              previewText,
               event.createdAt
             );
           }
@@ -427,6 +471,8 @@ export function useMessages({
                       ...m,
                       content: event.content ?? m.content,
                       editedAt: event.editedAt ?? m.editedAt,
+                      attachments: event.attachments ?? m.attachments,
+                      reactions: event.reactions ?? m.reactions,
                     }
                   : m
               ),
@@ -448,6 +494,20 @@ export function useMessages({
             };
           });
           callbacksRef.current.onMessageDeleted(event.conversationId, event.id);
+          return;
+        }
+
+        if (event.type === 'MESSAGE_REACTION_UPDATED') {
+          if (event.id == null) return;
+          setState((prev) => {
+            if (prev.conversationId !== event.conversationId) return prev;
+            return {
+              ...prev,
+              items: prev.items.map((m) =>
+                m.id === event.id ? { ...m, reactions: event.reactions ?? [] } : m
+              ),
+            };
+          });
           return;
         }
 
@@ -570,16 +630,17 @@ export function useMessages({
   }, [activeConversationIdRef, fetchInitialMessages]);
 
   const send = useCallback(
-    async (text: string): Promise<boolean> => {
+    async (text: string, attachmentIds?: number[]): Promise<boolean> => {
       const targetConversationId = activeConversationIdRef.current;
       const trimmed = text.trim();
-      if (targetConversationId === null || !trimmed || sending) return false;
+      const ids = attachmentIds?.filter((id) => Number.isFinite(id)) ?? [];
+      if (targetConversationId === null || (!trimmed && ids.length === 0) || sending) return false;
 
       setSending(true);
       setSendError(null);
 
       // 1. Try STOMP WebSocket first
-      if (wsManager.sendMessage(targetConversationId, trimmed)) {
+      if (wsManager.sendMessage(targetConversationId, trimmed, ids)) {
         setSending(false);
         requestAnimationFrame(() => {
           callbacksRef.current.scrollToBottom(true);
@@ -590,7 +651,7 @@ export function useMessages({
 
       // 2. Fallback to REST API when WS is disconnected
       try {
-        const savedMessage = await sendMessageApi(targetConversationId, trimmed);
+        const savedMessage = await sendMessageApi(targetConversationId, trimmed, ids);
         setState((prev) => {
           if (activeConversationIdRef.current !== targetConversationId) return prev;
           const baseItems = prev.conversationId === targetConversationId ? prev.items : [];
@@ -602,10 +663,18 @@ export function useMessages({
           };
         });
 
+        const hasFile = savedMessage.attachments?.some((a) => a.kind === 'FILE');
+        const previewText =
+          savedMessage.content.trim() ||
+          (hasFile
+            ? '[Tệp đính kèm]'
+            : savedMessage.attachments && savedMessage.attachments.length > 0
+              ? '[Hình ảnh]'
+              : '');
         callbacksRef.current.onMessageActivity(
           targetConversationId,
           savedMessage.id,
-          savedMessage.content,
+          previewText,
           savedMessage.createdAt
         );
 
@@ -659,6 +728,50 @@ export function useMessages({
     callbacksRef.current.onMessageDeleted(message.conversationId, message.id);
   }, []);
 
+  const react = useCallback(
+    async (messageId: number, emoji: string): Promise<void> => {
+      if (!currentUser) return;
+      const username = currentUser.username;
+      let previousReactions: ReactionSummary[] | undefined;
+
+      // Optimistic local update for instant feedback
+      setState((prev) => ({
+        ...prev,
+        items: prev.items.map((m) => {
+          if (m.id !== messageId) return m;
+          previousReactions = m.reactions;
+          return {
+            ...m,
+            reactions: computeOptimisticReactions(m.reactions, username, emoji),
+          };
+        }),
+      }));
+
+      // 1. Prefer STOMP WebSocket when connected
+      if (wsManager.sendReaction(messageId, emoji)) {
+        return;
+      }
+
+      // 2. Fallback to REST API when WS is disconnected
+      try {
+        const updated = await toggleMessageReactionApi(messageId, emoji);
+        setState((prev) => ({
+          ...prev,
+          items: prev.items.map((m) => (m.id === messageId ? { ...m, reactions: updated } : m)),
+        }));
+      } catch (err: unknown) {
+        setState((prev) => ({
+          ...prev,
+          items: prev.items.map((m) =>
+            m.id === messageId ? { ...m, reactions: previousReactions ?? [] } : m
+          ),
+        }));
+        setSendError(getErrorMessage(err, 'Không thể cập nhật biểu cảm. Vui lòng thử lại.'));
+      }
+    },
+    [currentUser, setSendError]
+  );
+
   const reset = useCallback(() => {
     loadVersionRef.current += 1;
     setState(EMPTY_STATE);
@@ -685,6 +798,7 @@ export function useMessages({
     send,
     edit,
     remove,
+    react,
     reset,
   };
 }

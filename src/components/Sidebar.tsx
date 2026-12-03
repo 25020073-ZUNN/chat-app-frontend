@@ -8,6 +8,7 @@ import { Avatar } from './Avatar';
 interface SidebarProps {
   currentUser: AuthUser | null;
   userInitials: string;
+  userAvatarUrl?: string | null;
   wsStatus: WsConnectionStatus;
   theme: Theme;
   conversations: ConversationResponse[];
@@ -30,6 +31,7 @@ interface SidebarProps {
 export function Sidebar({
   currentUser,
   userInitials,
+  userAvatarUrl,
   wsStatus,
   theme,
   conversations,
@@ -162,7 +164,13 @@ export function Sidebar({
               aria-current={isSelected ? 'true' : undefined}
               onClick={() => onSelectConversation(conv.conversationId)}
             >
-              <Avatar initials={initials} tone={tone} online={isPeerOnline} />
+              <Avatar
+                initials={initials}
+                src={conv.conversationType === 'DIRECT' ? conv.participantAvatarUrl : null}
+                alt={displayName}
+                tone={tone}
+                online={isPeerOnline}
+              />
               <span className="chat-info">
                 <span className="chat-name-row">
                   <strong>{displayName}</strong>
@@ -186,7 +194,12 @@ export function Sidebar({
       </div>
 
       <div className="sidebar-bottom">
-        <Avatar initials={userInitials} tone="teal" />
+        <Avatar
+          initials={userInitials}
+          src={userAvatarUrl}
+          alt={currentUser?.username}
+          tone="teal"
+        />
         <div className="profile-copy">
           <strong>{currentUser ? currentUser.username : 'Chưa đăng nhập'}</strong>
           <span className="ws-badge">
