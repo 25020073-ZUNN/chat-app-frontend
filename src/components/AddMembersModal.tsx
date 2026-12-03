@@ -1,6 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { addMembersToGroup, searchUsers } from '../api/chat';
-import type { MemberResponse, UserSearchResult } from '../types/chat';
+import React, { useEffect, useMemo, useState } from 'react';
+import { AlertCircle, Plus, X } from 'lucide-react';
+import { addMembersToGroup } from '../api/chat';
+import { useUserSearch } from '../hooks/useUserSearch';
+import type { MemberResponse } from '../types/chat';
+import { getErrorMessage, getInitials, getTone } from '../utils/format';
+import { Avatar } from './Avatar';
 
 interface AddMembersModalProps {
   conversationId: number;
@@ -21,89 +25,29 @@ export function AddMembersModal({
 }: AddMembersModalProps) {
   const [memberInput, setMemberInput] = useState('');
   const [selectedMembers, setSelectedMembers] = useState<string[]>([]);
-  const [suggestions, setSuggestions] = useState<UserSearchResult[]>([]);
-  const [searchPage, setSearchPage] = useState(0);
-  const [hasMore, setHasMore] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const debounceRef = useRef<number | null>(null);
-  const requestVersionRef = useRef(0);
-
   useEffect(() => {
-    const q = memberInput.trim();
-    const requestVersion = ++requestVersionRef.current;
-    if (!q) return;
-
-    if (debounceRef.current) {
-      window.clearTimeout(debounceRef.current);
-    }
-
-    debounceRef.current = window.setTimeout(async () => {
-      try {
-        const resultPage = await searchUsers(q);
-        if (requestVersion !== requestVersionRef.current) return;
-        const lowerExisting = new Set(
-          existingMemberUsernames.map((u) => u.toLowerCase())
-        );
-        const lowerSelected = new Set(
-          selectedMembers.map((u) => u.toLowerCase())
-        );
-
-        setSuggestions(
-          resultPage.content.filter((user) => {
-            const low = user.username.toLowerCase();
-            return (
-              low !== currentUsername.toLowerCase() &&
-              !lowerExisting.has(low) &&
-              !lowerSelected.has(low)
-            );
-          })
-        );
-        setSearchPage(resultPage.number);
-        setHasMore(!resultPage.last);
-      } catch {
-        // bỏ qua lỗi gợi ý
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape' && !loading) {
+        onClose();
       }
-    }, 250);
-
-    return () => {
-      if (debounceRef.current) {
-        window.clearTimeout(debounceRef.current);
-      }
-    };
-  }, [memberInput, currentUsername, existingMemberUsernames, selectedMembers]);
-
-  async function loadMoreSuggestions() {
-    if (loadingMore || !memberInput.trim() || !hasMore) return;
-    const requestVersion = requestVersionRef.current;
-    setLoadingMore(true);
-    try {
-      const resultPage = await searchUsers(memberInput, searchPage + 1);
-      if (requestVersion !== requestVersionRef.current) return;
-      const existingIds = new Set(suggestions.map((user) => user.id));
-      const lowerExisting = new Set(existingMemberUsernames.map((username) => username.toLowerCase()));
-      const lowerSelected = new Set(selectedMembers.map((username) => username.toLowerCase()));
-      setSuggestions((previous) => [
-        ...previous,
-        ...resultPage.content.filter((user) => {
-          const lowerUsername = user.username.toLowerCase();
-          return !existingIds.has(user.id) &&
-            lowerUsername !== currentUsername.toLowerCase() &&
-            !lowerExisting.has(lowerUsername) &&
-            !lowerSelected.has(lowerUsername);
-        }),
-      ]);
-      setSearchPage(resultPage.number);
-      setHasMore(!resultPage.last);
-    } catch {
-      // Keep the current results available if loading another page fails.
-    } finally {
-      if (requestVersion === requestVersionRef.current) setLoadingMore(false);
     }
-  }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [loading, onClose]);
+
+  const excludeUsernames = useMemo(
+    () => [currentUsername, ...existingMemberUsernames, ...selectedMembers],
+    [currentUsername, existingMemberUsernames, selectedMembers]
+  );
+
+  const { results, hasMore, loadingMore, loadMore, reset } = useUserSearch({
+    query: memberInput,
+    excludeUsernames,
+  });
 
   function handleAddMember(usernameToAdd: string) {
     const trimmed = usernameToAdd.trim();
@@ -122,9 +66,7 @@ export function AddMembersModal({
 
     setSelectedMembers((prev) => [...prev, trimmed]);
     setMemberInput('');
-    setSuggestions([]);
-    setSearchPage(0);
-    setHasMore(false);
+    reset();
     setShowSuggestions(false);
     setError(null);
   }
@@ -149,62 +91,64 @@ export function AddMembersModal({
       const updatedList = await addMembersToGroup(conversationId, selectedMembers);
       onMembersAdded(updatedList);
       onClose();
-    } catch (err: any) {
-      setError(err?.message || 'Không thể thêm thành viên vào nhóm.');
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'Không thể thêm thành viên vào nhóm.'));
     } finally {
       setLoading(false);
     }
   }
 
   return (
-    <div className="auth-overlay" onClick={onClose}>
+    <div
+      className="modal-overlay"
+      onClick={() => {
+        if (!loading) onClose();
+      }}
+    >
       <div
-        className="auth-card modal-wide"
+        className="modal-card wide"
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
         aria-labelledby="add-members-title"
       >
-        <div className="details-head" style={{ marginBottom: 12 }}>
-          <span className="eyebrow">Thêm thành viên</span>
+        <div className="details-head">
+          <h3 id="add-members-title" className="modal-title">
+            Thêm thành viên vào "{groupName}"
+          </h3>
           <button
-            className="round-btn"
+            className="icon-btn"
             type="button"
             onClick={onClose}
             aria-label="Đóng"
             disabled={loading}
           >
-            ×
+            <X size={18} />
           </button>
         </div>
 
-        <h3 id="add-members-title" style={{ margin: '0 0 4px', fontSize: 18 }}>
-          Thêm người vào nhóm "{groupName}"
-        </h3>
-        <p className="auth-desc" style={{ marginTop: 0, marginBottom: 16 }}>
-          Mọi thành viên đều có thể thêm bạn bè vào nhóm trò chuyện này.
-        </p>
+        <p className="modal-desc">Tìm kiếm bạn bè theo username để thêm vào nhóm trò chuyện này.</p>
 
         {error && (
-          <div className="auth-alert error" role="alert" style={{ marginBottom: 14 }}>
-            <span>⚠</span> {error}
+          <div className="alert-box error" role="alert">
+            <AlertCircle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+            <span>{error}</span>
           </div>
         )}
 
-        <form className="auth-form" onSubmit={handleSubmit}>
-          <div className="auth-field" style={{ position: 'relative' }}>
-            <span className="field-label">Tìm kiếm người dùng</span>
+        <form className="modal-form" onSubmit={handleSubmit}>
+          <div className="form-field">
+            <label htmlFor="add-member-input" className="field-label">
+              Tìm theo username
+            </label>
             <div className="member-input-row">
               <input
+                id="add-member-input"
                 type="text"
                 autoFocus
                 value={memberInput}
                 onChange={(e) => {
-                  const val = e.target.value;
-                  setMemberInput(val);
-                  setSuggestions([]);
-                  setSearchPage(0);
-                  setHasMore(false);
+                  setMemberInput(e.target.value);
                   setShowSuggestions(true);
                   setError(null);
                 }}
@@ -220,31 +164,44 @@ export function AddMembersModal({
               />
               <button
                 type="button"
-                className="add-member-btn"
+                className="secondary-btn"
                 onClick={() => handleAddMember(memberInput)}
                 disabled={loading || !memberInput.trim()}
               >
-                ＋ Thêm
+                <Plus size={15} />
+                <span>Thêm</span>
               </button>
             </div>
 
-            {showSuggestions && (suggestions.length > 0 || hasMore) && (
-              <ul className="suggestions-dropdown">
-                {suggestions.map((user) => (
-                  <li
-                    key={user.id}
-                    onClick={() => {
-                      handleAddMember(user.username);
-                    }}
-                  >
-                    <span className="sugg-avatar">{user.username.slice(0, 2).toUpperCase()}</span>
-                    <span className="sugg-name">{user.username}</span>
-                    <span className="sugg-badge">+ Thêm</span>
+            {showSuggestions && (results.length > 0 || hasMore) && (
+              <ul className="suggestions-dropdown" role="listbox" aria-label="Gợi ý người dùng">
+                {results.map((user) => (
+                  <li key={user.id} role="none">
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={false}
+                      className="suggestion-option"
+                      onClick={() => handleAddMember(user.username)}
+                    >
+                      <Avatar
+                        initials={getInitials(user.username)}
+                        tone={getTone(user.username)}
+                        size="sm"
+                      />
+                      <span>{user.username}</span>
+                      <span className="suggestion-badge">+ Thêm</span>
+                    </button>
                   </li>
                 ))}
                 {hasMore && (
-                  <li>
-                    <button type="button" className="link-btn" onClick={loadMoreSuggestions} disabled={loadingMore}>
+                  <li className="suggestion-load-more" role="none">
+                    <button
+                      type="button"
+                      className="link-btn"
+                      onClick={loadMore}
+                      disabled={loadingMore}
+                    >
                       {loadingMore ? 'Đang tải...' : 'Tải thêm kết quả'}
                     </button>
                   </li>
@@ -253,15 +210,12 @@ export function AddMembersModal({
             )}
           </div>
 
-          {/* Danh sách thành viên sẽ được thêm */}
           <div className="selected-members-section">
             <span className="members-count-label">
-              Thành viên sẽ được thêm ({selectedMembers.length}):
+              Thành viên sẽ được thêm ({selectedMembers.length})
             </span>
             {selectedMembers.length === 0 ? (
-              <p style={{ margin: '6px 0', fontSize: 12, color: 'var(--muted)', fontStyle: 'italic' }}>
-                Chưa có ai được chọn. Tìm kiếm và bấm "＋ Thêm" ở trên.
-              </p>
+              <p className="members-empty-hint">Chưa có ai được chọn.</p>
             ) : (
               <div className="member-chips-container">
                 {selectedMembers.map((member) => (
@@ -274,7 +228,7 @@ export function AddMembersModal({
                       aria-label={`Bỏ chọn ${member}`}
                       disabled={loading}
                     >
-                      ×
+                      <X size={13} />
                     </button>
                   </div>
                 ))}
@@ -282,24 +236,16 @@ export function AddMembersModal({
             )}
           </div>
 
-          <div className="confirm-modal-actions" style={{ marginTop: 20 }}>
-            <button
-              type="button"
-              className="link-btn cancel-confirm-btn"
-              onClick={onClose}
-              disabled={loading}
-            >
-              Hủy bỏ
+          <div className="modal-actions">
+            <button type="button" className="secondary-btn" onClick={onClose} disabled={loading}>
+              Hủy
             </button>
             <button
-              className="auth-submit-btn"
+              className="primary-btn"
               type="submit"
               disabled={loading || selectedMembers.length === 0}
-              style={{ width: 'auto', padding: '9px 20px', marginTop: 0 }}
             >
-              {loading
-                ? 'Đang thêm...'
-                : `Thêm ${selectedMembers.length} thành viên`}
+              {loading ? 'Đang thêm...' : `Thêm ${selectedMembers.length} thành viên`}
             </button>
           </div>
         </form>

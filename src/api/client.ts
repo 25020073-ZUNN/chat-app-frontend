@@ -65,7 +65,7 @@ export async function apiFetch<T>(endpoint: string, options: RequestInit = {}): 
     window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT));
   }
 
-  let data: any = null;
+  let data: unknown = null;
   const contentType = response.headers.get('content-type');
   if (contentType && contentType.includes('application/json')) {
     try {

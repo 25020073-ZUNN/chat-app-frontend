@@ -1,16 +1,22 @@
 import React, { useState } from 'react';
+import { AlertCircle, CheckCircle2, Eye, EyeOff, Moon, Sun } from 'lucide-react';
 import { login, register } from '../api/auth';
+import type { Theme } from '../hooks/useTheme';
 import type { AuthUser } from '../types/auth';
+import { getErrorMessage } from '../utils/format';
 
 interface AuthModalProps {
+  theme: Theme;
+  onToggleTheme: () => void;
   onSuccess: (user: AuthUser) => void;
 }
 
-export function AuthModal({ onSuccess }: AuthModalProps) {
+export function AuthModal({ theme, onToggleTheme, onSuccess }: AuthModalProps) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -27,12 +33,14 @@ export function AuthModal({ onSuccess }: AuthModalProps) {
       setUsername(prefillUsername);
     }
     setPassword('');
+    setShowPassword(false);
   }
 
   function switchToRegister() {
     setMode('register');
     resetForm();
     setPassword('');
+    setShowPassword(false);
   }
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
@@ -89,59 +97,75 @@ export function AuthModal({ onSuccess }: AuthModalProps) {
         });
 
         if (response.success) {
-          setSuccessMessage(response.message || 'Đăng ký thành công! Vui lòng đăng nhập.');
-          // Đăng ký backend không cấp JWT -> chuyển về màn hình đăng nhập
           switchToLogin(trimmedUsername);
-          setSuccessMessage('Đăng ký thành công! Hãy nhập mật khẩu để đăng nhập.');
+          setSuccessMessage('Đăng ký thành công. Hãy nhập mật khẩu để đăng nhập.');
         } else {
           setError(response.message || 'Đăng ký không thành công');
         }
       }
-    } catch (err: any) {
-      setError(err?.message || 'Đã có lỗi xảy ra. Vui lòng thử lại.');
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'Không thể kết nối máy chủ. Vui lòng thử lại.'));
     } finally {
       setLoading(false);
     }
   }
 
   return (
-    <div className="auth-overlay">
-      <div className="auth-card" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+    <div className="auth-screen">
+      <div className="auth-theme-corner">
+        <button
+          type="button"
+          className="icon-btn"
+          onClick={onToggleTheme}
+          title={theme === 'light' ? 'Chuyển sang giao diện tối' : 'Chuyển sang giao diện sáng'}
+          aria-label={
+            theme === 'light' ? 'Chuyển sang giao diện tối' : 'Chuyển sang giao diện sáng'
+          }
+        >
+          {theme === 'light' ? <Moon size={18} /> : <Sun size={18} />}
+        </button>
+      </div>
+
+      <div className="modal-card" role="dialog" aria-modal="true" aria-labelledby="auth-title">
         <div className="auth-brand">
           <div className="brand-mark">z.</div>
           <div className="wordmark">
             CHAT<span>ZUN</span>
           </div>
-          <p className="eyebrow">Your little corner</p>
         </div>
 
-        <h2 id="auth-title" className="auth-title">
-          {mode === 'login' ? 'Chào mừng trở lại' : 'Tạo tài khoản mới'}
-        </h2>
-        <p className="auth-desc">
-          {mode === 'login'
-            ? 'Đăng nhập để kết nối với những cuộc trò chuyện của bạn.'
-            : 'Tham gia không gian trò chuyện ấm cúng cùng CHATZUN.'}
-        </p>
+        <div>
+          <h2 id="auth-title" className="modal-title">
+            {mode === 'login' ? 'Đăng nhập' : 'Tạo tài khoản'}
+          </h2>
+          <p className="modal-desc" style={{ marginTop: 4 }}>
+            {mode === 'login'
+              ? 'Nhập tên đăng nhập và mật khẩu để tiếp tục trò chuyện.'
+              : 'Điền thông tin bên dưới để tạo tài khoản mới.'}
+          </p>
+        </div>
 
         {error && (
-          <div className="auth-alert error" role="alert">
-            <span>⚠</span> {error}
+          <div className="alert-box error" role="alert">
+            <AlertCircle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+            <span>{error}</span>
           </div>
         )}
 
         {successMessage && (
-          <div className="auth-alert success" role="status">
-            <span>✓</span> {successMessage}
+          <div className="alert-box success" role="status">
+            <CheckCircle2 size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+            <span>{successMessage}</span>
           </div>
         )}
 
-        <form className="auth-form" onSubmit={handleSubmit}>
-          <label className="auth-field">
+        <form className="modal-form" onSubmit={handleSubmit}>
+          <label className="form-field">
             <span className="field-label">Tên đăng nhập</span>
             <input
               type="text"
               autoComplete="username"
+              autoFocus
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               placeholder="ví dụ: zunn, dung"
@@ -151,7 +175,7 @@ export function AuthModal({ onSuccess }: AuthModalProps) {
           </label>
 
           {mode === 'register' && (
-            <label className="auth-field">
+            <label className="form-field">
               <span className="field-label">Email</span>
               <input
                 type="email"
@@ -165,20 +189,31 @@ export function AuthModal({ onSuccess }: AuthModalProps) {
             </label>
           )}
 
-          <label className="auth-field">
+          <label className="form-field">
             <span className="field-label">Mật khẩu</span>
-            <input
-              type="password"
-              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder={mode === 'register' ? 'Tối thiểu 6 ký tự' : 'Nhập mật khẩu'}
-              disabled={loading}
-              required
-            />
+            <div className="password-input-wrap">
+              <input
+                type={showPassword ? 'text' : 'password'}
+                autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder={mode === 'register' ? 'Tối thiểu 6 ký tự' : 'Nhập mật khẩu'}
+                disabled={loading}
+                required
+              />
+              <button
+                type="button"
+                className="password-toggle-btn"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                tabIndex={-1}
+              >
+                {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </div>
           </label>
 
-          <button className="auth-submit-btn" type="submit" disabled={loading}>
+          <button className="primary-btn" type="submit" disabled={loading}>
             {loading ? 'Đang xử lý...' : mode === 'login' ? 'Đăng nhập' : 'Tạo tài khoản'}
           </button>
         </form>
@@ -193,7 +228,7 @@ export function AuthModal({ onSuccess }: AuthModalProps) {
                 onClick={switchToRegister}
                 disabled={loading}
               >
-                Đăng ký ngay
+                Đăng ký
               </button>
             </p>
           ) : (

@@ -11,6 +11,48 @@ export interface ConversationResponse {
   ownerUsername?: string | null;
   memberCount?: number | null;
   lastMessageId?: number | null;
+  unreadCount?: number;
+  lastReadMessageId?: number | null;
+  peerLastReadMessageId?: number | null;
+}
+
+export interface PresenceEvent {
+  username: string;
+  online: boolean;
+}
+
+export interface ReadReceiptResponse {
+  conversationId: number;
+  username: string;
+  lastReadMessageId: number | null;
+  readAt: string;
+}
+
+export interface UserProfile {
+  id: number;
+  username: string;
+  email: string;
+  displayName: string | null;
+  bio: string | null;
+}
+
+export interface UpdateProfileRequest {
+  displayName: string | null;
+  bio: string | null;
+}
+
+export interface ChangePasswordRequest {
+  currentPassword: string;
+  newPassword: string;
+}
+
+export interface RenameConversationRequest {
+  name: string;
+}
+
+export interface ActionResponse {
+  success: boolean;
+  message: string;
 }
 
 export type MemberRole = 'MEMBER' | 'ADMIN';
@@ -72,19 +114,22 @@ export interface SendMessageRequest {
 export type WsEventType =
   | 'CONVERSATION_CREATED'
   | 'CONVERSATION_MEMBERS_ADDED'
+  | 'CONVERSATION_DELETED'
+  | 'CONVERSATION_UPDATED'
+  | 'CONVERSATION_MEMBER_REMOVED'
+  | 'CONVERSATION_READ'
+  | 'TYPING'
   | 'MESSAGE_CREATED'
   | 'MESSAGE_UPDATED'
-  | 'MESSAGE_DELETED'
-  | 'CONVERSATION_MEMBERS_ADDED'
-  | 'CONVERSATION_DELETED';
+  | 'MESSAGE_DELETED';
 
 export interface WsChatMessageEvent {
   type: WsEventType;
-  id?: number;
+  id?: number | null;
   conversationId: number;
-  sender?: string;
-  content?: string;
-  createdAt?: string;
+  sender?: string | null;
+  content?: string | null;
+  createdAt?: string | null;
   editedAt?: string | null;
 }
 

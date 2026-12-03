@@ -1,0 +1,710 @@
+import React, { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  ArrowDown,
+  ArrowUp,
+  ChevronUp,
+  Menu,
+  PanelRight,
+  Plus,
+  Search,
+  X,
+} from 'lucide-react';
+import { searchConversationMessages } from '../api/chat';
+import { wsManager } from '../api/websocket';
+import type { AuthUser } from '../types/auth';
+import type { ConversationResponse, MessageResponse, WsConnectionStatus } from '../types/chat';
+import {
+  formatDayLabel,
+  formatTime,
+  getConversationDisplayName,
+  getDateKey,
+  getErrorMessage,
+  getInitials,
+  getTone,
+  shouldGroupMessages,
+} from '../utils/format';
+import { Avatar } from './Avatar';
+import { MessageItem } from './MessageItem';
+
+const TYPING_THROTTLE_MS = 2000;
+const TYPING_IDLE_MS = 3000;
+const SEARCH_DEBOUNCE_MS = 300;
+
+function renderHighlightedSnippet(text: string, query: string): React.ReactNode {
+  const trimmed = query.trim();
+  if (!trimmed) return text;
+  const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const regex = new RegExp(`(${escaped})`, 'gi');
+  const parts = text.split(regex);
+  return parts.map((part, idx) =>
+    part.toLowerCase() === trimmed.toLowerCase() ? (
+      <mark key={idx} className="search-highlight">
+        {part}
+      </mark>
+    ) : (
+      <Fragment key={idx}>{part}</Fragment>
+    )
+  );
+}
+
+interface ChatAreaProps {
+  currentUser: AuthUser | null;
+  userInitials: string;
+  activeConversation: ConversationResponse | null;
+  onlineUsers: Set<string>;
+  typingUsers: string[];
+  wsStatus: WsConnectionStatus;
+  detailsOpen: boolean;
+  showScrollToBottom: boolean;
+  messages: MessageResponse[];
+  loadingMessages: boolean;
+  loadingOlder: boolean;
+  hasMoreMessages: boolean;
+  messagesError: string | null;
+  sending: boolean;
+  sendError: string | null;
+  messagesSectionRef: React.RefObject<HTMLElement | null>;
+  onMessagesScroll: () => void;
+  onJumpToLatest: () => void;
+  onToggleSidebar: () => void;
+  onToggleDetails: () => void;
+  onDismissSendError: () => void;
+  onReloadMessages: () => void;
+  onLoadOlderMessages: () => void;
+  onSendMessage: (content: string) => Promise<boolean>;
+  onEditMessage: (messageId: number, content: string) => Promise<MessageResponse>;
+  onRequestDeleteMessage: (message: MessageResponse) => void;
+  onOpenNewChat: () => void;
+}
+
+export function ChatArea({
+  currentUser,
+  userInitials,
+  activeConversation,
+  onlineUsers,
+  typingUsers,
+  wsStatus,
+  detailsOpen,
+  showScrollToBottom,
+  messages,
+  loadingMessages,
+  loadingOlder,
+  hasMoreMessages,
+  messagesError,
+  sending,
+  sendError,
+  messagesSectionRef,
+  onMessagesScroll,
+  onJumpToLatest,
+  onToggleSidebar,
+  onToggleDetails,
+  onDismissSendError,
+  onReloadMessages,
+  onLoadOlderMessages,
+  onSendMessage,
+  onEditMessage,
+  onRequestDeleteMessage,
+  onOpenNewChat,
+}: ChatAreaProps) {
+  const [draft, setDraft] = useState('');
+  const [activeMenuMessageId, setActiveMenuMessageId] = useState<number | null>(null);
+  const [editingMessageId, setEditingMessageId] = useState<number | null>(null);
+  const [editDraft, setEditDraft] = useState('');
+  const [editLoading, setEditLoading] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+
+  // In-chat search state
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<MessageResponse[]>([]);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [hasSearched, setHasSearched] = useState(false);
+
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const searchVersionRef = useRef(0);
+  const lastTypingSentAtRef = useRef(0);
+  const isTypingActiveRef = useRef(false);
+  const typingIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const stopTyping = useCallback(
+    (conversationId?: number) => {
+      if (typingIdleTimerRef.current) {
+        clearTimeout(typingIdleTimerRef.current);
+        typingIdleTimerRef.current = null;
+      }
+      if (isTypingActiveRef.current) {
+        isTypingActiveRef.current = false;
+        const targetId = conversationId ?? activeConversation?.conversationId;
+        if (targetId != null) {
+          wsManager.sendTyping(targetId, false);
+        }
+      }
+    },
+    [activeConversation?.conversationId]
+  );
+
+  // Stop typing on unmount / room switch
+  useEffect(() => {
+    const convId = activeConversation?.conversationId;
+    return () => {
+      if (typingIdleTimerRef.current) {
+        clearTimeout(typingIdleTimerRef.current);
+        typingIdleTimerRef.current = null;
+      }
+      if (isTypingActiveRef.current && convId != null) {
+        isTypingActiveRef.current = false;
+        wsManager.sendTyping(convId, false);
+      }
+    };
+  }, [activeConversation?.conversationId]);
+
+  // Focus search input when opened
+  useEffect(() => {
+    if (isSearchOpen) {
+      searchInputRef.current?.focus();
+    }
+  }, [isSearchOpen]);
+
+  // Debounced in-chat message search
+  useEffect(() => {
+    const convId = activeConversation?.conversationId;
+    const trimmed = searchQuery.trim();
+    if (!isSearchOpen || convId == null || !trimmed) return;
+
+    const version = ++searchVersionRef.current;
+
+    const timer = setTimeout(() => {
+      setSearchLoading(true);
+      setSearchError(null);
+      void searchConversationMessages(convId, trimmed, 0, 20)
+        .then((page) => {
+          if (version !== searchVersionRef.current) return;
+          setSearchResults(page.content);
+          setHasSearched(true);
+        })
+        .catch((err: unknown) => {
+          if (version !== searchVersionRef.current) return;
+          setSearchError(getErrorMessage(err, 'Không thể tìm kiếm tin nhắn'));
+          setHasSearched(true);
+        })
+        .finally(() => {
+          if (version === searchVersionRef.current) {
+            setSearchLoading(false);
+          }
+        });
+    }, SEARCH_DEBOUNCE_MS);
+
+    return () => clearTimeout(timer);
+  }, [isSearchOpen, searchQuery, activeConversation?.conversationId]);
+
+  function handleSearchQueryChange(value: string) {
+    setSearchQuery(value);
+    if (!value.trim()) {
+      searchVersionRef.current += 1;
+      setSearchResults([]);
+      setSearchError(null);
+      setSearchLoading(false);
+      setHasSearched(false);
+    }
+  }
+
+  function closeSearch() {
+    searchVersionRef.current += 1;
+    setIsSearchOpen(false);
+    setSearchQuery('');
+    setSearchResults([]);
+    setSearchError(null);
+    setSearchLoading(false);
+    setHasSearched(false);
+  }
+
+  const latestSeenOwnMessageId = useMemo(() => {
+    const peerReadId = activeConversation?.peerLastReadMessageId;
+    if (!currentUser || peerReadId == null) return null;
+    let latestId: number | null = null;
+    for (const msg of messages) {
+      if (msg.senderUsername === currentUser.username && msg.id <= peerReadId) {
+        latestId = msg.id;
+      }
+    }
+    return latestId;
+  }, [activeConversation?.peerLastReadMessageId, currentUser, messages]);
+
+  // Close message dropdown / search on outside click or Escape
+  useEffect(() => {
+    function handleGlobalClick() {
+      setActiveMenuMessageId(null);
+    }
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        setActiveMenuMessageId(null);
+        if (isSearchOpen) {
+          setIsSearchOpen(false);
+          setSearchQuery('');
+        }
+      }
+    }
+    window.addEventListener('click', handleGlobalClick);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('click', handleGlobalClick);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isSearchOpen]);
+
+  // Auto-resize composer textarea
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const nextHeight = Math.min(el.scrollHeight, 140);
+    el.style.height = `${nextHeight}px`;
+    el.style.overflowY = el.scrollHeight > 140 ? 'auto' : 'hidden';
+  }, [draft]);
+
+  function handleStartEdit(msg: MessageResponse) {
+    setEditingMessageId(msg.id);
+    setEditDraft(msg.content);
+    setEditError(null);
+    setActiveMenuMessageId(null);
+  }
+
+  function handleCancelEdit() {
+    setEditingMessageId(null);
+    setEditDraft('');
+    setEditError(null);
+  }
+
+  async function handleSaveEdit(messageId: number) {
+    if (editLoading) return;
+    const text = editDraft.trim();
+    if (!text) {
+      setEditError('Nội dung tin nhắn không được để trống');
+      return;
+    }
+
+    setEditLoading(true);
+    setEditError(null);
+    try {
+      await onEditMessage(messageId, text);
+      setEditingMessageId(null);
+      setEditDraft('');
+    } catch (err: unknown) {
+      setEditError(getErrorMessage(err, 'Không thể chỉnh sửa tin nhắn'));
+    } finally {
+      setEditLoading(false);
+    }
+  }
+
+  function handleDraftChange(value: string) {
+    setDraft(value);
+    if (!activeConversation) return;
+
+    const convId = activeConversation.conversationId;
+    if (!value.trim()) {
+      stopTyping(convId);
+      return;
+    }
+
+    const now = Date.now();
+    if (!isTypingActiveRef.current || now - lastTypingSentAtRef.current >= TYPING_THROTTLE_MS) {
+      lastTypingSentAtRef.current = now;
+      isTypingActiveRef.current = true;
+      wsManager.sendTyping(convId, true);
+    }
+
+    if (typingIdleTimerRef.current) {
+      clearTimeout(typingIdleTimerRef.current);
+    }
+    typingIdleTimerRef.current = setTimeout(() => {
+      stopTyping(convId);
+    }, TYPING_IDLE_MS);
+  }
+
+  async function submitDraft() {
+    if (!activeConversation || sending) return;
+    const text = draft.trim();
+    if (!text) return;
+
+    stopTyping(activeConversation.conversationId);
+    const sent = await onSendMessage(text);
+    if (sent) {
+      setDraft('');
+      textareaRef.current?.focus();
+    }
+  }
+
+  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void submitDraft();
+  }
+
+  function handleComposerKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      void submitDraft();
+    }
+  }
+
+  if (!activeConversation) {
+    return (
+      <main className="main">
+        <div className="empty-chat-shell">
+          <div className="empty-mobile-bar">
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={onToggleSidebar}
+              aria-label="Mở danh sách hội thoại"
+            >
+              <Menu size={20} />
+            </button>
+            <div className="wordmark">
+              CHAT<span>ZUN</span>
+            </div>
+          </div>
+
+          <div className="empty-chat-view">
+            <div className="brand-mark">z.</div>
+            <h2>Bắt đầu cuộc trò chuyện</h2>
+            <p>
+              Chọn một hội thoại từ danh sách bên trái hoặc tạo cuộc trò chuyện mới để nhắn tin trực
+              tuyến.
+            </p>
+            <button type="button" className="primary-btn" onClick={onOpenNewChat}>
+              <Plus size={17} />
+              <span>Cuộc trò chuyện mới</span>
+            </button>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  const displayName = getConversationDisplayName(activeConversation);
+  const isPeerOnline =
+    activeConversation.conversationType === 'DIRECT' &&
+    Boolean(
+      activeConversation.participantUsername &&
+        onlineUsers.has(activeConversation.participantUsername)
+    );
+  const statusLabel =
+    wsStatus === 'connected'
+      ? 'Trực tuyến'
+      : wsStatus === 'connecting'
+        ? 'Đang kết nối...'
+        : 'Ngoại tuyến';
+
+  const typingText =
+    typingUsers.length === 1
+      ? `${typingUsers[0]} đang nhập...`
+      : typingUsers.length > 1
+        ? 'Nhiều người đang nhập...'
+        : null;
+
+  return (
+    <main className="main">
+      <header className="chat-header">
+        <div className="chat-header-person">
+          <button
+            type="button"
+            className="icon-btn mobile-only"
+            onClick={onToggleSidebar}
+            aria-label="Mở danh sách hội thoại"
+          >
+            <Menu size={20} />
+          </button>
+          <Avatar
+            initials={getInitials(displayName)}
+            tone={getTone(activeConversation.conversationId)}
+            online={isPeerOnline}
+          />
+          <div className="chat-header-title-wrap">
+            <h1>{displayName}</h1>
+            <p className="chat-status">
+              {activeConversation.conversationType === 'DIRECT' && isPeerOnline ? (
+                <>
+                  <span className="presence-dot-inline" />
+                  <span className="status-online-text">Đang hoạt động</span>
+                </>
+              ) : (
+                <>
+                  <span className={`ws-dot ${wsStatus}`} />
+                  <span>
+                    {activeConversation.conversationType === 'DIRECT'
+                      ? 'Trò chuyện trực tiếp'
+                      : `${activeConversation.memberCount ?? 0} thành viên`}
+                  </span>
+                  <span>({statusLabel})</span>
+                </>
+              )}
+            </p>
+          </div>
+        </div>
+
+        <div className="header-actions">
+          <button
+            type="button"
+            className={`icon-btn ${isSearchOpen ? 'active' : ''}`}
+            onClick={() => {
+              setIsSearchOpen((open) => {
+                if (open) {
+                  setSearchQuery('');
+                }
+                return !open;
+              });
+            }}
+            title="Tìm kiếm tin nhắn"
+            aria-label="Tìm kiếm tin nhắn"
+            aria-pressed={isSearchOpen}
+          >
+            <Search size={18} />
+          </button>
+          <button
+            type="button"
+            className={`icon-btn ${detailsOpen ? 'active' : ''}`}
+            onClick={onToggleDetails}
+            title="Chi tiết cuộc trò chuyện"
+            aria-label="Chi tiết cuộc trò chuyện"
+            aria-pressed={detailsOpen}
+          >
+            <PanelRight size={19} />
+          </button>
+        </div>
+      </header>
+
+      {isSearchOpen && (
+        <div className="chat-search-panel" role="search" aria-label="Tìm kiếm trong cuộc trò chuyện">
+          <div className="chat-search-bar">
+            <Search size={15} className="chat-search-icon" aria-hidden="true" />
+            <input
+              ref={searchInputRef}
+              type="text"
+              value={searchQuery}
+              onChange={(event) => handleSearchQueryChange(event.target.value)}
+              placeholder="Tìm tin nhắn trong cuộc trò chuyện..."
+              aria-label="Từ khóa tìm kiếm tin nhắn"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                className="search-clear-btn"
+                onClick={() => {
+                  handleSearchQueryChange('');
+                  searchInputRef.current?.focus();
+                }}
+                aria-label="Xóa từ khóa"
+              >
+                <X size={14} />
+              </button>
+            )}
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={closeSearch}
+              aria-label="Đóng tìm kiếm"
+              title="Đóng tìm kiếm (Esc)"
+            >
+              <X size={16} />
+            </button>
+          </div>
+
+          {(searchLoading || searchError || hasSearched) && (
+            <div className="chat-search-results">
+              {searchLoading && <div className="chat-search-state">Đang tìm kiếm...</div>}
+              {!searchLoading && searchError && (
+                <div className="chat-search-state error" role="alert">
+                  {searchError}
+                </div>
+              )}
+              {!searchLoading && !searchError && hasSearched && searchResults.length === 0 && (
+                <div className="chat-search-state">
+                  Không tìm thấy tin nhắn nào khớp với &ldquo;{searchQuery.trim()}&rdquo;.
+                </div>
+              )}
+              {!searchLoading && !searchError && searchResults.length > 0 && (
+                <ul className="chat-search-list">
+                  {searchResults.map((result) => (
+                    <li key={result.id} className="chat-search-item">
+                      <div className="chat-search-item-meta">
+                        <strong>
+                          {result.senderUsername === currentUser?.username
+                            ? 'Bạn'
+                            : result.senderUsername}
+                        </strong>
+                        <span>{formatTime(result.createdAt)}</span>
+                      </div>
+                      <p className="chat-search-item-text">
+                        {renderHighlightedSnippet(result.content, searchQuery)}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {sendError && (
+        <div className="chat-error-banner" role="alert">
+          <span className="chat-error-banner-text">
+            <AlertCircle size={16} />
+            <span>{sendError}</span>
+          </span>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onDismissSendError}
+            aria-label="Đóng thông báo lỗi"
+          >
+            <X size={16} />
+          </button>
+        </div>
+      )}
+
+      <div className="messages-wrap">
+        <section
+          className="messages"
+          aria-label="Nội dung tin nhắn"
+          ref={messagesSectionRef}
+          onScroll={onMessagesScroll}
+        >
+          {hasMoreMessages && !loadingMessages && (
+            <div className="load-older-wrap">
+              <button
+                type="button"
+                className="load-older-btn"
+                onClick={onLoadOlderMessages}
+                disabled={loadingOlder}
+              >
+                <ChevronUp size={15} />
+                <span>{loadingOlder ? 'Đang tải...' : 'Tải tin nhắn cũ hơn'}</span>
+              </button>
+            </div>
+          )}
+
+          {loadingMessages && (
+            <div className="skeleton-messages" aria-busy="true" aria-label="Đang tải tin nhắn">
+              <div className="skeleton-msg">
+                <div className="skeleton-avatar" style={{ width: 30, height: 30 }} />
+                <div className="skeleton-bubble" style={{ width: '48%' }} />
+              </div>
+              <div className="skeleton-msg mine">
+                <div className="skeleton-bubble" style={{ width: '36%' }} />
+              </div>
+              <div className="skeleton-msg">
+                <div className="skeleton-avatar" style={{ width: 30, height: 30 }} />
+                <div className="skeleton-bubble" style={{ width: '60%' }} />
+              </div>
+            </div>
+          )}
+
+          {messagesError && (
+            <div className="state-notice error" role="alert">
+              <AlertCircle size={18} />
+              <span>{messagesError}</span>
+              <button type="button" className="link-btn" onClick={onReloadMessages}>
+                Thử tải lại
+              </button>
+            </div>
+          )}
+
+          {!loadingMessages && !messagesError && messages.length === 0 && (
+            <div className="state-notice">
+              Chưa có tin nhắn nào. Nhập nội dung bên dưới để bắt đầu trò chuyện.
+            </div>
+          )}
+
+          {!loadingMessages &&
+            messages.map((message, index) => {
+              const prev = index > 0 ? messages[index - 1] : undefined;
+              const prevDateKey = prev ? getDateKey(prev.createdAt) : '';
+              const currentDateKey = getDateKey(message.createdAt);
+              const showDaySeparator = Boolean(currentDateKey && currentDateKey !== prevDateKey);
+              const isGrouped = !showDaySeparator && shouldGroupMessages(prev, message);
+              const isMine =
+                Boolean(currentUser) && message.senderUsername === currentUser?.username;
+
+              return (
+                <Fragment key={message.id}>
+                  {showDaySeparator && (
+                    <div className="day-separator" role="separator">
+                      <span>{formatDayLabel(message.createdAt)}</span>
+                    </div>
+                  )}
+                  <MessageItem
+                    message={message}
+                    isMine={isMine}
+                    isGrouped={isGrouped}
+                    isSeen={isMine && message.id === latestSeenOwnMessageId}
+                    userInitials={userInitials}
+                    isMenuOpen={activeMenuMessageId === message.id}
+                    isEditing={editingMessageId === message.id}
+                    editDraft={editDraft}
+                    editLoading={editLoading}
+                    editError={editError}
+                    onToggleMenu={(id) =>
+                      setActiveMenuMessageId((prevId) => (prevId === id ? null : id))
+                    }
+                    onStartEdit={handleStartEdit}
+                    onEditDraftChange={setEditDraft}
+                    onSaveEdit={handleSaveEdit}
+                    onCancelEdit={handleCancelEdit}
+                    onRequestDelete={(msg) => {
+                      setActiveMenuMessageId(null);
+                      onRequestDeleteMessage(msg);
+                    }}
+                  />
+                </Fragment>
+              );
+            })}
+        </section>
+
+        {showScrollToBottom && !loadingMessages && messages.length > 0 && (
+          <button type="button" className="jump-latest-btn" onClick={onJumpToLatest}>
+            <ArrowDown size={14} />
+            <span>Cuộn xuống mới nhất</span>
+          </button>
+        )}
+      </div>
+
+      <div className="composer-wrap">
+        {typingText && (
+          <div className="typing-indicator" aria-live="polite">
+            <span className="typing-dots" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </span>
+            <span>{typingText}</span>
+          </div>
+        )}
+        <form className="composer" onSubmit={handleSubmit}>
+          <textarea
+            ref={textareaRef}
+            rows={1}
+            value={draft}
+            onChange={(event) => handleDraftChange(event.target.value)}
+            onKeyDown={handleComposerKeyDown}
+            placeholder={`Nhắn tin cho ${displayName}...`}
+            aria-label="Nhập tin nhắn"
+            disabled={sending}
+          />
+          <button
+            className="send-btn"
+            type="submit"
+            aria-label="Gửi tin nhắn"
+            disabled={sending || !draft.trim()}
+          >
+            <ArrowUp size={18} />
+          </button>
+        </form>
+        <p className="composer-hint">Enter để gửi, Shift + Enter để xuống dòng</p>
+      </div>
+    </main>
+  );
+}

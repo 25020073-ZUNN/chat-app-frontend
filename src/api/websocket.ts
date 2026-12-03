@@ -1,21 +1,31 @@
 import { Client, type StompSubscription } from '@stomp/stompjs';
-import type { WsChatMessageEvent, WsConnectionStatus } from '../types/chat';
+import type { ErrorResponse } from '../types/auth';
+import type { PresenceEvent, WsChatMessageEvent, WsConnectionStatus } from '../types/chat';
 import { API_BASE_URL, clearAuthSession, getStoredToken, UNAUTHORIZED_EVENT } from './client';
 
 type StatusListener = (status: WsConnectionStatus) => void;
 type MessageEventListener = (event: WsChatMessageEvent) => void;
 type AccountEventListener = (event: WsChatMessageEvent) => void;
+type ErrorEventListener = (error: ErrorResponse) => void;
+type PresenceEventListener = (event: PresenceEvent) => void;
+type ReconnectListener = () => void;
 
-class WebSocketManager {
+export class WebSocketManager {
   private client: Client | null = null;
   private connectionToken: string | null = null;
   private currentSubscription: StompSubscription | null = null;
   private accountSubscription: StompSubscription | null = null;
+  private errorSubscription: StompSubscription | null = null;
+  private presenceSubscription: StompSubscription | null = null;
   private currentConversationId: number | null = null;
   private currentEventListener: MessageEventListener | null = null;
   private accountEventListener: AccountEventListener | null = null;
+  private errorEventListener: ErrorEventListener | null = null;
+  private presenceEventListener: PresenceEventListener | null = null;
   private statusListeners = new Set<StatusListener>();
+  private reconnectListeners = new Set<ReconnectListener>();
   private status: WsConnectionStatus = 'disconnected';
+  private hasConnectedOnce = false;
 
   public getStatus(): WsConnectionStatus {
     return this.status;
@@ -29,6 +39,13 @@ class WebSocketManager {
     };
   }
 
+  public onReconnect(listener: ReconnectListener): () => void {
+    this.reconnectListeners.add(listener);
+    return () => {
+      this.reconnectListeners.delete(listener);
+    };
+  }
+
   private setStatus(newStatus: WsConnectionStatus): void {
     if (this.status !== newStatus) {
       this.status = newStatus;
@@ -37,29 +54,19 @@ class WebSocketManager {
   }
 
   /**
-   * Khởi tạo kết nối STOMP với JWT token
+   * Khởi tạo kết nối STOMP với JWT token (giữ nguyên các listener đã đăng ký).
    */
   public connect(token: string): void {
     if (this.client && this.client.active && this.connectionToken === token) {
       return;
     }
 
-    this.disconnect();
+    this.teardownClient();
     this.connectionToken = token;
+    this.hasConnectedOnce = false;
     this.setStatus('connecting');
 
-    let brokerURL: string;
-    const customWsUrl = import.meta.env.VITE_WS_URL;
-    if (customWsUrl) {
-      brokerURL = customWsUrl;
-    } else if (API_BASE_URL) {
-      const wsProtocol = API_BASE_URL.startsWith('https://') ? 'wss:' : 'ws:';
-      const hostPath = API_BASE_URL.replace(/^https?:\/\//, '');
-      brokerURL = `${wsProtocol}//${hostPath}/ws`;
-    } else {
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      brokerURL = `${protocol}//${window.location.host}/ws`;
-    }
+    const brokerURL = this.resolveBrokerUrl();
 
     const client = new Client({
       brokerURL,
@@ -76,19 +83,32 @@ class WebSocketManager {
       },
       onConnect: () => {
         if (this.client !== client) return;
+        const isReconnect = this.hasConnectedOnce;
+        this.hasConnectedOnce = true;
+
         this.setStatus('connected');
         this.currentSubscription = null;
         this.accountSubscription = null;
+        this.errorSubscription = null;
+        this.presenceSubscription = null;
+
         this.subscribeToAccountInternal();
-        // Nếu trước đó đang có phòng chờ subscribe (hoặc reconnect lại), tiến hành subscribe lại
+        this.subscribeToErrorsInternal();
+        this.subscribeToPresenceInternal();
         if (this.currentConversationId !== null && this.currentEventListener !== null) {
           this.subscribeInternal(this.currentConversationId, this.currentEventListener);
+        }
+
+        if (isReconnect) {
+          this.reconnectListeners.forEach((listener) => listener());
         }
       },
       onDisconnect: () => {
         if (this.client !== client) return;
         this.currentSubscription = null;
         this.accountSubscription = null;
+        this.errorSubscription = null;
+        this.presenceSubscription = null;
         this.setStatus('disconnected');
       },
       onStompError: (frame) => {
@@ -113,12 +133,28 @@ class WebSocketManager {
         if (this.client !== client) return;
         this.currentSubscription = null;
         this.accountSubscription = null;
+        this.errorSubscription = null;
+        this.presenceSubscription = null;
         this.setStatus('disconnected');
       },
     });
 
     this.client = client;
     client.activate();
+  }
+
+  private resolveBrokerUrl(): string {
+    const customWsUrl = import.meta.env.VITE_WS_URL;
+    if (customWsUrl) {
+      return customWsUrl;
+    }
+    if (API_BASE_URL) {
+      const wsProtocol = API_BASE_URL.startsWith('https://') ? 'wss:' : 'ws:';
+      const hostPath = API_BASE_URL.replace(/^https?:\/\//, '');
+      return `${wsProtocol}//${hostPath}/ws`;
+    }
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${protocol}//${window.location.host}/ws`;
   }
 
   public subscribeToAccountEvents(listener: AccountEventListener): () => void {
@@ -129,6 +165,28 @@ class WebSocketManager {
       if (this.accountEventListener !== listener) return;
       this.unsubscribeAccount();
       this.accountEventListener = null;
+    };
+  }
+
+  public subscribeToErrors(listener: ErrorEventListener): () => void {
+    this.errorEventListener = listener;
+    this.subscribeToErrorsInternal();
+
+    return () => {
+      if (this.errorEventListener !== listener) return;
+      this.unsubscribeErrors();
+      this.errorEventListener = null;
+    };
+  }
+
+  public subscribeToPresence(listener: PresenceEventListener): () => void {
+    this.presenceEventListener = listener;
+    this.subscribeToPresenceInternal();
+
+    return () => {
+      if (this.presenceEventListener !== listener) return;
+      this.unsubscribePresence();
+      this.presenceEventListener = null;
     };
   }
 
@@ -150,6 +208,42 @@ class WebSocketManager {
     }
   }
 
+  private subscribeToErrorsInternal(): void {
+    if (!this.client?.connected || !this.errorEventListener || this.errorSubscription) {
+      return;
+    }
+
+    try {
+      this.errorSubscription = this.client.subscribe('/user/queue/errors', (frame) => {
+        try {
+          this.errorEventListener?.(JSON.parse(frame.body) as ErrorResponse);
+        } catch (err) {
+          console.error('Không thể parse lỗi WebSocket:', err);
+        }
+      });
+    } catch (err) {
+      console.warn('Lỗi khi đăng ký hàng đợi lỗi WebSocket:', err);
+    }
+  }
+
+  private subscribeToPresenceInternal(): void {
+    if (!this.client?.connected || !this.presenceEventListener || this.presenceSubscription) {
+      return;
+    }
+
+    try {
+      this.presenceSubscription = this.client.subscribe('/topic/presence', (frame) => {
+        try {
+          this.presenceEventListener?.(JSON.parse(frame.body) as PresenceEvent);
+        } catch (err) {
+          console.error('Không thể parse sự kiện trạng thái trực tuyến:', err);
+        }
+      });
+    } catch (err) {
+      console.warn('Lỗi khi đăng ký kênh trạng thái trực tuyến:', err);
+    }
+  }
+
   /**
    * Đăng ký nhận tin nhắn của một cuộc trò chuyện
    */
@@ -165,7 +259,7 @@ class WebSocketManager {
     }
 
     return () => {
-      if (this.currentConversationId === conversationId) {
+      if (this.currentConversationId === conversationId && this.currentEventListener === listener) {
         this.unsubscribeCurrent();
         this.currentConversationId = null;
         this.currentEventListener = null;
@@ -217,6 +311,45 @@ class WebSocketManager {
       // Ignore subscriptions from a closed socket.
     }
     this.accountSubscription = null;
+  }
+
+  private unsubscribeErrors(): void {
+    if (!this.errorSubscription) return;
+    try {
+      this.errorSubscription.unsubscribe();
+    } catch {
+      // Ignore subscriptions from a closed socket.
+    }
+    this.errorSubscription = null;
+  }
+
+  private unsubscribePresence(): void {
+    if (!this.presenceSubscription) return;
+    try {
+      this.presenceSubscription.unsubscribe();
+    } catch {
+      // Ignore subscriptions from a closed socket.
+    }
+    this.presenceSubscription = null;
+  }
+
+  private teardownClient(): void {
+    this.unsubscribeCurrent();
+    this.unsubscribeAccount();
+    this.unsubscribeErrors();
+    this.unsubscribePresence();
+
+    const client = this.client;
+    this.client = null;
+    this.connectionToken = null;
+
+    if (client) {
+      try {
+        client.deactivate();
+      } catch {
+        // ignore
+      }
+    }
   }
 
   /**
@@ -288,27 +421,39 @@ class WebSocketManager {
   }
 
   /**
-   * Ngắt kết nối hoàn toàn và dọn dẹp subscription
+   * Gửi trạng thái đang nhập qua STOMP /app/chat.typing
+   */
+  public sendTyping(conversationId: number, typing: boolean): boolean {
+    if (!this.client || !this.client.connected) {
+      return false;
+    }
+
+    try {
+      this.client.publish({
+        destination: '/app/chat.typing',
+        body: JSON.stringify({
+          conversationId,
+          typing,
+        }),
+      });
+      return true;
+    } catch (err) {
+      console.error('Lỗi khi gửi trạng thái đang nhập qua STOMP:', err);
+      return false;
+    }
+  }
+
+  /**
+   * Ngắt kết nối hoàn toàn và dọn dẹp mọi subscription + listener
    */
   public disconnect(): void {
-    this.unsubscribeCurrent();
-    this.unsubscribeAccount();
+    this.teardownClient();
     this.currentConversationId = null;
     this.currentEventListener = null;
     this.accountEventListener = null;
-
-    const client = this.client;
-    this.client = null;
-    this.connectionToken = null;
-
-    if (client) {
-      try {
-        client.deactivate();
-      } catch {
-        // ignore
-      }
-    }
-
+    this.errorEventListener = null;
+    this.presenceEventListener = null;
+    this.hasConnectedOnce = false;
     this.setStatus('disconnected');
   }
 
