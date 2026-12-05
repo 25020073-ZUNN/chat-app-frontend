@@ -1,4 +1,14 @@
-import { AlertCircle, LogOut, Moon, Plus, Search, Settings, Sun, X } from 'lucide-react';
+import {
+  AlertCircle,
+  LogOut,
+  MessageSquarePlus,
+  Moon,
+  Plus,
+  Search,
+  Settings,
+  Sun,
+  X,
+} from 'lucide-react';
 import type { Theme } from '../hooks/useTheme';
 import type { AuthUser } from '../types/auth';
 import type { ConversationResponse, WsConnectionStatus } from '../types/chat';
@@ -129,15 +139,32 @@ export function Sidebar({
         )}
 
         {!loading && !error && conversations.length === 0 && (
-          <div className="state-notice">
+          <div className="sidebar-empty-card">
+            <span className="sidebar-empty-icon" aria-hidden="true">
+              {query.trim() ? <Search size={18} /> : <MessageSquarePlus size={18} />}
+            </span>
+            <strong>
+              {query.trim()
+                ? 'Không tìm thấy kết quả'
+                : 'Chưa có cuộc trò chuyện'}
+            </strong>
             <span>
               {query.trim()
-                ? 'Không tìm thấy cuộc trò chuyện phù hợp.'
-                : 'Chưa có cuộc trò chuyện nào.'}
+                ? 'Thử nhập từ khóa khác hoặc xóa bộ lọc tìm kiếm.'
+                : 'Kết nối ngay với bạn bè hoặc tạo nhóm trò chuyện đầu tiên.'}
             </span>
-            {!query.trim() && (
-              <button type="button" className="link-btn" onClick={onOpenNewChat}>
-                Tạo cuộc trò chuyện mới
+            {query.trim() ? (
+              <button
+                type="button"
+                className="sidebar-empty-btn"
+                onClick={() => onQueryChange('')}
+              >
+                Xóa từ khóa
+              </button>
+            ) : (
+              <button type="button" className="sidebar-empty-btn" onClick={onOpenNewChat}>
+                <Plus size={14} />
+                <span>Tạo cuộc trò chuyện mới</span>
               </button>
             )}
           </div>

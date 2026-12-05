@@ -1,6 +1,14 @@
 import type { CSSProperties } from 'react';
 import { useState } from 'react';
-import { AlertCircle, Download, Loader2, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
+import {
+  AlertCircle,
+  CheckCheck,
+  Download,
+  Loader2,
+  MoreHorizontal,
+  Pencil,
+  Trash2,
+} from 'lucide-react';
 import { downloadAuthorizedFile } from '../api/media';
 import { useAuthorizedMedia } from '../hooks/useAuthorizedMedia';
 import type { AttachmentResponse, MessageResponse } from '../types/chat';
@@ -154,6 +162,7 @@ export function MessageItem({
   const hasFiles = fileAttachments.length > 0;
   const hasMedia = hasImages || hasFiles;
   const hasText = message.content.trim().length > 0;
+  const isImageOnly = hasImages && !hasFiles && !hasText;
 
   return (
     <article
@@ -270,7 +279,10 @@ export function MessageItem({
                 </div>
               )}
 
-              <div className={`bubble ${hasMedia ? 'has-media' : ''}`} title={time}>
+              <div
+                className={`bubble ${hasMedia ? 'has-media' : ''} ${isImageOnly ? 'image-only' : ''}`}
+                title={time}
+              >
                 {hasImages && (
                   <div
                     className={`msg-image-grid ${
@@ -289,6 +301,11 @@ export function MessageItem({
                         onClick={(rect) => onOpenImageLightbox?.(imageAttachments, idx, rect)}
                       />
                     ))}
+                    {isImageOnly && (
+                      <span className="msg-image-time-pill" aria-hidden="true">
+                        {time}
+                      </span>
+                    )}
                   </div>
                 )}
                 {hasFiles && (
@@ -328,7 +345,12 @@ export function MessageItem({
                     đã chỉnh sửa
                   </span>
                 )}
-                {isMine && isSeen && <span className="read-receipt">Đã xem</span>}
+                {isMine && isSeen && (
+                  <span className="read-receipt">
+                    <CheckCheck size={13} strokeWidth={2.2} aria-hidden="true" />
+                    <span>Đã xem</span>
+                  </span>
+                )}
               </div>
             )}
           </>

@@ -4,6 +4,8 @@
 
   /* Light theme tokens (WCAG AA+ verified) */
   --bg-canvas: #ffffff;
+  --bg-chat-canvas: #f8fafc;
+  --chat-dot-color: rgba(15, 23, 42, 0.05);
   --bg-sidebar: #f6f7f9;
   --bg-elevated: #ffffff;
   --bg-subtle: #eceff3;
@@ -23,8 +25,9 @@
   --accent-text: #0f766e;
   --accent-soft: #e6f4f1;
 
-  --bubble-in: #f1f3f6;
+  --bubble-in: #ffffff;
   --bubble-in-ink: #111827;
+  --bubble-in-border: #e5e7eb;
   --bubble-out: #0f766e;
   --bubble-out-ink: #ffffff;
 
@@ -85,6 +88,8 @@
 :root[data-theme='dark'],
 .theme-dark {
   --bg-canvas: #0f1419;
+  --bg-chat-canvas: #0b1015;
+  --chat-dot-color: rgba(255, 255, 255, 0.04);
   --bg-sidebar: #151b23;
   --bg-elevated: #18202a;
   --bg-subtle: #1e2733;
@@ -104,8 +109,9 @@
   --accent-text: #2dd4bf;
   --accent-soft: rgba(20, 184, 166, 0.14);
 
-  --bubble-in: #1c2430;
+  --bubble-in: #18222f;
   --bubble-in-ink: #f1f5f9;
+  --bubble-in-border: #243040;
   --bubble-out: #0f766e;
   --bubble-out-ink: #f0fdfa;
 
@@ -229,6 +235,34 @@ textarea:focus-visible {
 ::selection {
   background: var(--accent-soft);
   color: var(--ink-primary);
+}
+
+/* Custom subtle scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--ink-muted) 26%, transparent) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--ink-muted) 26%, transparent);
+  border-radius: var(--radius-full);
+}
+
+*:hover::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--ink-muted) 44%, transparent);
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--ink-muted) 64%, transparent);
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -237,10 +237,15 @@ export function ProfileModal({
         aria-modal="true"
         aria-labelledby="profile-modal-title"
       >
-        <div className="details-head">
-          <h3 id="profile-modal-title" className="modal-title">
-            Hồ sơ &amp; Cài đặt
-          </h3>
+        <div className="modal-head">
+          <div className="modal-head-main">
+            <span className="modal-icon-badge" aria-hidden="true">
+              <User size={18} />
+            </span>
+            <h3 id="profile-modal-title" className="modal-title">
+              Hồ sơ &amp; Cài đặt
+            </h3>
+          </div>
           <button
             className="icon-btn"
             type="button"
@@ -320,8 +325,11 @@ export function ProfileModal({
                   size="lg"
                 />
                 <div className="profile-modal-identity">
-                  <strong>{profile?.username ?? currentUsername}</strong>
-                  <span>{profile?.email ?? ''}</span>
+                  <strong>{displayName.trim() || profile?.username || currentUsername}</strong>
+                  <div className="profile-identity-meta">
+                    <span className="profile-handle-pill">@{profile?.username ?? currentUsername}</span>
+                    {profile?.email && <span>{profile.email}</span>}
+                  </div>
                 </div>
                 <div className="profile-avatar-actions">
                   <input

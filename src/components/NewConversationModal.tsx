@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, MessageSquare, Plus, Users, X } from 'lucide-react';
+import { AlertCircle, MessageSquare, MessageSquarePlus, Plus, Search, Users, X } from 'lucide-react';
 import { createDirectConversation, createGroupConversation } from '../api/chat';
 import { useUserSearch } from '../hooks/useUserSearch';
 import type { ConversationResponse } from '../types/chat';
@@ -153,10 +153,15 @@ export function NewConversationModal({
         aria-modal="true"
         aria-labelledby="new-chat-title"
       >
-        <div className="details-head">
-          <h3 id="new-chat-title" className="modal-title">
-            Cuộc trò chuyện mới
-          </h3>
+        <div className="modal-head">
+          <div className="modal-head-main">
+            <span className="modal-icon-badge" aria-hidden="true">
+              <MessageSquarePlus size={18} />
+            </span>
+            <h3 id="new-chat-title" className="modal-title">
+              Cuộc trò chuyện mới
+            </h3>
+          </div>
           <button
             className="icon-btn"
             type="button"
@@ -214,21 +219,24 @@ export function NewConversationModal({
               <label htmlFor="direct-username-input" className="field-label">
                 Tên người dùng
               </label>
-              <input
-                id="direct-username-input"
-                type="text"
-                autoFocus
-                value={directUsername}
-                onChange={(e) => {
-                  setDirectUsername(e.target.value);
-                  setShowDirectSuggestions(true);
-                  setError(null);
-                }}
-                onFocus={() => setShowDirectSuggestions(true)}
-                placeholder="ví dụ: bob, alice, zunn..."
-                disabled={loading}
-                required
-              />
+              <div className="input-icon-wrap">
+                <Search size={16} className="input-leading-icon" aria-hidden="true" />
+                <input
+                  id="direct-username-input"
+                  type="text"
+                  autoFocus
+                  value={directUsername}
+                  onChange={(e) => {
+                    setDirectUsername(e.target.value);
+                    setShowDirectSuggestions(true);
+                    setError(null);
+                  }}
+                  onFocus={() => setShowDirectSuggestions(true)}
+                  placeholder="ví dụ: bob, alice, zunn..."
+                  disabled={loading}
+                  required
+                />
+              </div>
 
               {showDirectSuggestions &&
                 (directSearch.results.length > 0 || directSearch.hasMore) && (
@@ -308,25 +316,28 @@ export function NewConversationModal({
                 Thêm thành viên
               </label>
               <div className="member-input-row">
-                <input
-                  id="group-member-input"
-                  type="text"
-                  value={memberInput}
-                  onChange={(e) => {
-                    setMemberInput(e.target.value);
-                    setShowGroupSuggestions(true);
-                    setError(null);
-                  }}
-                  onFocus={() => setShowGroupSuggestions(true)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleAddMember(memberInput);
-                    }
-                  }}
-                  placeholder="Nhập username rồi bấm Thêm hoặc Enter..."
-                  disabled={loading}
-                />
+                <div className="input-icon-wrap member-search-wrap">
+                  <Search size={16} className="input-leading-icon" aria-hidden="true" />
+                  <input
+                    id="group-member-input"
+                    type="text"
+                    value={memberInput}
+                    onChange={(e) => {
+                      setMemberInput(e.target.value);
+                      setShowGroupSuggestions(true);
+                      setError(null);
+                    }}
+                    onFocus={() => setShowGroupSuggestions(true)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddMember(memberInput);
+                      }
+                    }}
+                    placeholder="Nhập username rồi bấm Thêm hoặc Enter..."
+                    disabled={loading}
+                  />
+                </div>
                 <button
                   type="button"
                   className="secondary-btn"

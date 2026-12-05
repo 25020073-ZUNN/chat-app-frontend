@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, Plus, X } from 'lucide-react';
+import { AlertCircle, Plus, Search, UserPlus, X } from 'lucide-react';
 import { addMembersToGroup } from '../api/chat';
 import { useUserSearch } from '../hooks/useUserSearch';
 import type { MemberResponse } from '../types/chat';
@@ -112,10 +112,15 @@ export function AddMembersModal({
         aria-modal="true"
         aria-labelledby="add-members-title"
       >
-        <div className="details-head">
-          <h3 id="add-members-title" className="modal-title">
-            Thêm thành viên vào "{groupName}"
-          </h3>
+        <div className="modal-head">
+          <div className="modal-head-main">
+            <span className="modal-icon-badge" aria-hidden="true">
+              <UserPlus size={18} />
+            </span>
+            <h3 id="add-members-title" className="modal-title">
+              Thêm thành viên vào "{groupName}"
+            </h3>
+          </div>
           <button
             className="icon-btn"
             type="button"
@@ -142,26 +147,29 @@ export function AddMembersModal({
               Tìm theo username
             </label>
             <div className="member-input-row">
-              <input
-                id="add-member-input"
-                type="text"
-                autoFocus
-                value={memberInput}
-                onChange={(e) => {
-                  setMemberInput(e.target.value);
-                  setShowSuggestions(true);
-                  setError(null);
-                }}
-                onFocus={() => setShowSuggestions(true)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    handleAddMember(memberInput);
-                  }
-                }}
-                placeholder="Nhập username rồi bấm Thêm hoặc Enter..."
-                disabled={loading}
-              />
+              <div className="input-icon-wrap member-search-wrap">
+                <Search size={16} className="input-leading-icon" aria-hidden="true" />
+                <input
+                  id="add-member-input"
+                  type="text"
+                  autoFocus
+                  value={memberInput}
+                  onChange={(e) => {
+                    setMemberInput(e.target.value);
+                    setShowSuggestions(true);
+                    setError(null);
+                  }}
+                  onFocus={() => setShowSuggestions(true)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddMember(memberInput);
+                    }
+                  }}
+                  placeholder="Nhập username rồi bấm Thêm hoặc Enter..."
+                  disabled={loading}
+                />
+              </div>
               <button
                 type="button"
                 className="secondary-btn"

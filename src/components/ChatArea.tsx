@@ -6,13 +6,17 @@ import {
   ChevronUp,
   ImagePlus,
   Menu,
+  MessageSquare,
   PanelRight,
   Paperclip,
   Plus,
   RotateCw,
   Search,
   Smile,
+  Sparkles,
+  Users,
   X,
+  Zap,
 } from 'lucide-react';
 import { searchConversationMessages } from '../api/chat';
 import { deleteAttachment, uploadAttachment } from '../api/media';
@@ -815,13 +819,45 @@ export function ChatArea({
           </div>
 
           <div className="empty-chat-view">
-            <div className="brand-mark">z.</div>
-            <h2>Bắt đầu cuộc trò chuyện</h2>
+            <div className="empty-hero-visual" aria-hidden="true">
+              <div className="empty-hero-glow" />
+              <span className="empty-orbit-chip chip-left">
+                <ImagePlus size={15} />
+              </span>
+              <div className="empty-hero-badge">
+                <MessageSquare size={26} />
+              </div>
+              <span className="empty-orbit-chip chip-right">
+                <Sparkles size={15} />
+              </span>
+            </div>
+
+            <h2>
+              {currentUser
+                ? `Xin chào, ${currentUser.username}!`
+                : 'Bắt đầu cuộc trò chuyện'}
+            </h2>
             <p>
-              Chọn một hội thoại từ danh sách bên trái hoặc tạo cuộc trò chuyện mới để nhắn tin trực
-              tuyến.
+              Chọn một hội thoại từ danh sách bên trái hoặc khởi tạo cuộc trò chuyện mới để nhắn tin,
+              chia sẻ hình ảnh và tài liệu tức thời.
             </p>
-            <button type="button" className="primary-btn" onClick={onOpenNewChat}>
+
+            <div className="empty-feature-pills" aria-label="Tính năng nổi bật">
+              <span className="empty-feature-pill">
+                <Zap size={13} aria-hidden="true" />
+                Thời gian thực
+              </span>
+              <span className="empty-feature-pill">
+                <ImagePlus size={13} aria-hidden="true" />
+                Ảnh &amp; Tài liệu
+              </span>
+              <span className="empty-feature-pill">
+                <Users size={13} aria-hidden="true" />
+                Nhóm linh hoạt
+              </span>
+            </div>
+
+            <button type="button" className="primary-btn empty-cta-btn" onClick={onOpenNewChat}>
               <Plus size={17} />
               <span>Cuộc trò chuyện mới</span>
             </button>
@@ -1032,6 +1068,11 @@ export function ChatArea({
           aria-label="Nội dung tin nhắn"
           ref={messagesSectionRef}
           onScroll={onMessagesScroll}
+          onLoadCapture={() => {
+            if (!showScrollToBottom && messagesSectionRef.current) {
+              messagesSectionRef.current.scrollTop = messagesSectionRef.current.scrollHeight;
+            }
+          }}
         >
           {hasMoreMessages && !loadingMessages && (
             <div className="load-older-wrap">
@@ -1074,8 +1115,41 @@ export function ChatArea({
           )}
 
           {!loadingMessages && !messagesError && messages.length === 0 && (
-            <div className="state-notice">
-              Chưa có tin nhắn nào. Nhập nội dung bên dưới để bắt đầu trò chuyện.
+            <div className="empty-thread-card">
+              <Avatar
+                initials={getInitials(displayName)}
+                src={
+                  activeConversation.conversationType === 'DIRECT'
+                    ? activeConversation.participantAvatarUrl
+                    : null
+                }
+                alt={displayName}
+                tone={getTone(activeConversation.conversationId)}
+                size="lg"
+                online={isPeerOnline}
+              />
+              <h3>Bắt đầu trò chuyện cùng {displayName}</h3>
+              <p>
+                Chưa có tin nhắn nào tại đây. Chọn nhanh lời chào bên dưới hoặc nhập nội dung để mở
+                đầu cuộc trò chuyện!
+              </p>
+              <div className="icebreaker-chips">
+                {['👋 Xin chào!', '✨ Rất vui được kết nối!', '🚀 Bắt đầu trao đổi nhé!'].map(
+                  (promptText) => (
+                    <button
+                      key={promptText}
+                      type="button"
+                      className="icebreaker-chip"
+                      onClick={() => {
+                        setDraft(promptText);
+                        textareaRef.current?.focus();
+                      }}
+                    >
+                      {promptText}
+                    </button>
+                  )
+                )}
+              </div>
             </div>
           )}
 

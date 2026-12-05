@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from 'react';
-import { AlertCircle, X } from 'lucide-react';
+import { AlertCircle, AlertTriangle, X } from 'lucide-react';
 
 interface ConfirmDialogProps {
   titleId: string;
@@ -50,10 +50,15 @@ export function ConfirmDialog({
         aria-modal="true"
         aria-labelledby={titleId}
       >
-        <div className="details-head">
-          <h3 id={titleId} className="modal-title">
-            {title}
-          </h3>
+        <div className="modal-head">
+          <div className="modal-head-main">
+            <span className="modal-icon-badge danger" aria-hidden="true">
+              <AlertTriangle size={18} />
+            </span>
+            <h3 id={titleId} className="modal-title">
+              {title}
+            </h3>
+          </div>
           <button
             className="icon-btn"
             type="button"
